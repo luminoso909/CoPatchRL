@@ -244,17 +244,16 @@ def test_a_grpo_uses_b_sampling_and_c_independent_function_grade(tmp_path):
     torch = pytest.importorskip("torch")
     transformers = pytest.importorskip("transformers")
     pytest.importorskip("peft")
-    training = pytest.importorskip("copatch_rl.training.grpo_adapter")
-    pytest.importorskip("copatch_rl.execution.grader")
-    from copatch_rl.execution.grader import Case, Grader, Task
-    from copatch_rl.execution.public_tests import PublicCase, PublicSuite
-    from copatch_rl.execution.sandbox import Limits
-    from copatch_rl.training.config import GRPOSettings
-    from copatch_rl.training.model_setup import attach_main_lora, trainable_main_parameters
-    from copatch_rl.training.rollout import TrainingAdapter
-
     from copatch_rl.harness.workflow import EpisodeRunner, Runtime
     from copatch_rl.models.local_qwen import LocalConfig, LocalModelClient
+
+    training = pytest.importorskip("copatch_rl.training.grpo_adapter")
+    training_config = pytest.importorskip("copatch_rl.training.config")
+    model_setup = pytest.importorskip("copatch_rl.training.model_setup")
+    rollout = pytest.importorskip("copatch_rl.training.rollout")
+    grader_module = pytest.importorskip("copatch_rl.execution.grader")
+    public = pytest.importorskip("copatch_rl.execution.public_tests")
+    sandbox = pytest.importorskip("copatch_rl.execution.sandbox")
 
     class FixtureTokenizer:
         """Render fixed public contexts and map sampled tokens to allowed fixture actions."""
@@ -292,7 +291,7 @@ def test_a_grpo_uses_b_sampling_and_c_independent_function_grade(tmp_path):
                 head_dim=8,
             )
         )
-        model = attach_main_lora(base, target_modules=("q_proj", "v_proj"), rank=2)
+        model = model_setup.attach_main_lora(base, target_modules=("q_proj", "v_proj"), rank=2)
 
     image = os.environ.get("COPATCH_B_DOCKER_IMAGE")
     if not image or not image.startswith("sha256:"):
@@ -311,19 +310,23 @@ def test_a_grpo_uses_b_sampling_and_c_independent_function_grade(tmp_path):
     initial = tmp_path / "initial"
     initial.mkdir()
     (initial / "solution.py").write_text(INITIAL)
-    suite = PublicSuite(
+    suite = public.PublicSuite(
         "public",
         "positive",
         "solution.py",
         "count_positive",
-        (PublicCase("mixed", "[[-1, 0, 1]]", "1"),),
+        (public.PublicCase("mixed", "[[-1, 0, 1]]", "1"),),
     )
     store = {}
-    grader = Grader(
+    grader = grader_module.Grader(
         store,
-        {"positive": Task("solution.py", "count_positive", (Case("[[0, 1]]", "1"),))},
+        {
+            "positive": grader_module.Task(
+                "solution.py", "count_positive", (grader_module.Case("[[0, 1]]", "1"),)
+            )
+        },
         image,
-        Limits(seconds=20),
+        sandbox.Limits(seconds=20),
     )
     source_hashes = {}
     runners = {}
@@ -340,7 +343,7 @@ def test_a_grpo_uses_b_sampling_and_c_independent_function_grade(tmp_path):
             suites={"public": suite},
             image=image,
             snapshot_store=store,
-            limits=Limits(seconds=20),
+            limits=sandbox.Limits(seconds=20),
         )
         source_hashes[episode_id] = backend.initial_hash
         runner = EpisodeRunner(Runtime(client, {}, backend, tmp_path / "artifacts"))
@@ -369,15 +372,15 @@ def test_a_grpo_uses_b_sampling_and_c_independent_function_grade(tmp_path):
         initial_snapshot="host-only-initial",
         private_suite_id="fixture-hidden-positive",
     )
-    optimizer = torch.optim.AdamW(trainable_main_parameters(model), lr=0.01)
+    optimizer = torch.optim.AdamW(model_setup.trainable_main_parameters(model), lr=0.01)
     before = {name: param.detach().clone() for name, param in model.named_parameters()}
     result = training.sample_and_update(
         model,
         optimizer,
-        TrainingAdapter(make_runner, grader.score),
+        rollout.TrainingAdapter(make_runner, grader.score),
         task,
         RunConfig(mode="local", policy_version="old-fixture", seed=7),
-        settings=GRPOSettings(completion_budget=4),
+        settings=training_config.GRPOSettings(completion_budget=4),
         group_id="integration-docker",
     )
 

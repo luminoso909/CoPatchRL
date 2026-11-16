@@ -63,6 +63,14 @@ class Runtime:
             raise ValueError("invalid context or file limit")
         if any(p < 0 for pair in self.prices.values() for p in pair):
             raise ValueError("negative pricing")
+        if self.workflow == "dynamic":
+            main_model = getattr(self.main_client, "model", None)
+            for client in self.sub_clients.values():
+                if not getattr(client, "synthetic", False) and (
+                    client is self.main_client
+                    or (main_model is not None and getattr(client, "model", None) is main_model)
+                ):
+                    raise ValueError("Main and frozen Sub must use independent model instances")
 
 
 _runtime: ContextVar[Runtime | None] = ContextVar("copatch_runtime", default=None)
@@ -140,7 +148,11 @@ class EpisodeRunner:
         return self._loop(pause_after_steps)
 
     def _is_synthetic(self) -> bool:
-        clients = [self.runtime.main_client, *self.runtime.sub_clients.values()]
+        clients = list(self.runtime.sub_clients.values())
+        if self.runtime.workflow == "single":
+            clients = [self.runtime.sub_clients[Role.CODER]]
+        elif self.runtime.workflow == "dynamic":
+            clients.append(self.runtime.main_client)
         return bool(
             self.runtime.backend.synthetic or any(getattr(c, "synthetic", False) for c in clients)
         )
@@ -218,15 +230,27 @@ class EpisodeRunner:
             tools=[t.value for t in tools],
             trace=trace.model_dump(mode="json"),
         )
-        response = generate(
-            role,
-            messages,
-            tools,
-            self.config,
-            trace,
-            max_output_tokens=self.budget.remaining_tokens,
-            timeout=self.budget.remaining_seconds(),
-        )
+        try:
+            response = generate(
+                role,
+                messages,
+                tools,
+                self.config,
+                trace,
+                max_output_tokens=self.budget.remaining_tokens,
+                timeout=self.budget.remaining_seconds(),
+            )
+        except Exception as exc:
+            if not getattr(client, "synthetic", False):
+                self.cost_complete = False
+            self._emit(
+                "model_error",
+                session_id=session_id,
+                role=role.value,
+                error_type=type(exc).__name__,
+                provider=getattr(client, "metadata_for", lambda _: {})(trace),
+            )
+            raise
         if not isinstance(response, ModelResponse):
             raise ValueError("model adapter did not return ModelResponse")
         metadata = getattr(client, "metadata_for", lambda _: {})(trace)
@@ -245,6 +269,7 @@ class EpisodeRunner:
             response.model_revision or f"unversioned:{response.returned_model}"
         )
         if response.usage is None:
+            self.cost_complete = False
             raise ValueError("model usage unavailable; cannot enforce token budget")
         self.budget.charge_tokens(response.usage.output_tokens)
         if role in self.runtime.prices:

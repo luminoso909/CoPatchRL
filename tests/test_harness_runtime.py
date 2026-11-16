@@ -313,3 +313,97 @@ def test_context_preserves_exact_logged_model_inputs(tmp_path):
 def test_unbound_entrypoint_fails_explicitly():
     with pytest.raises(RuntimeError, match="bind"):
         run_episode(task(), CONFIG)
+
+
+def test_failed_real_call_records_unknown_cost_and_safe_provider_metadata(tmp_path):
+    main = ScriptClient([RuntimeError("secret")])
+    main.synthetic = False
+    main.metadata_for = lambda _: {"request_id": "req-1", "attempt_count": 1}
+    sub = ScriptClient([])
+    backend = FixtureBackend({"solution.py": "value = 0\n"})
+    runtime = Runtime(
+        main, {r: sub for r in (Role.PLANNER, Role.CODER, Role.REVIEWER)}, backend, tmp_path
+    )
+    runner = EpisodeRunner(runtime)
+    record = runner.run_episode(task(), CONFIG)
+    assert record.cost_usd is None
+    errors = [e for e in runner.events.read(record.episode_id) if e["kind"] == "model_error"]
+    assert errors[0]["provider"]["request_id"] == "req-1"
+
+
+def test_baseline_provenance_ignores_unused_main(tmp_path):
+    main = ScriptClient([])
+    sub = ScriptClient([])
+    sub.synthetic = False
+    backend = FixtureBackend({"solution.py": "value = 0\n"})
+    backend.synthetic = False  # Unit-test the provenance selector, not real execution.
+    runtime = Runtime(
+        main,
+        {r: sub for r in (Role.PLANNER, Role.CODER, Role.REVIEWER)},
+        backend,
+        tmp_path,
+        workflow="fixed",
+    )
+    assert EpisodeRunner(runtime)._is_synthetic() is False
+
+
+def test_main_sub_model_alias_is_rejected(tmp_path):
+    main, sub = ScriptClient([]), ScriptClient([])
+    main.synthetic = sub.synthetic = False
+    main.model = sub.model = object()
+    with pytest.raises(ValueError, match="independent"):
+        Runtime(main, {Role.CODER: sub}, FixtureBackend({"solution.py": "value = 0\n"}), tmp_path)
+
+
+def test_backend_invalid_patch_is_recoverable(tmp_path):
+    runner, _, backend = setup(
+        tmp_path,
+        [
+            act("apply_patch", path="solution.py", patch=patch(99, 2)),
+            act("apply_patch", path="solution.py", patch=patch()),
+            DIRECT[2],
+            DIRECT[3],
+        ],
+    )
+    record = runner.run_episode(task(), CONFIG)
+    assert record.ended_by == ErrorCode.SUBMITTED
+    assert runner.observations[0].error_code == ErrorCode.INVALID_ACTION
+    assert backend.files["solution.py"] == "value = 2\n"
+
+
+def test_terminal_workspace_loss_keeps_episode_record(tmp_path):
+    runner, _, backend = setup(tmp_path, [act("run_public_tests", test_suite_id="public")])
+    original = backend.export_state
+
+    def broken_suite(suite):
+        from copatch_rl.harness.execution import BackendError
+
+        backend.export_state = lambda: (_ for _ in ()).throw(
+            BackendError(ErrorCode.INFRA_ERROR, "gone")
+        )
+        raise BackendError(ErrorCode.INFRA_ERROR, "workspace lost")
+
+    backend.run_public_tests = broken_suite
+    result = runner.run_episode(task(), CONFIG)
+    assert result.ended_by == ErrorCode.INFRA_ERROR
+    assert runner.events.read(result.episode_id)[-1]["kind"] == "checkpoint_unavailable"
+    backend.export_state = original
+
+
+def test_readonly_public_file_can_be_read_but_not_patched(tmp_path):
+    runner, _, _ = setup(
+        tmp_path,
+        [
+            act("read_file", path="interface.py"),
+            act("apply_patch", path="interface.py", patch="bad"),
+            DIRECT[3],
+        ],
+    )
+    runner.runtime.backend = FixtureBackend(
+        {"solution.py": "value = 0\n", "interface.py": "API = 1\n"}, allowed_files=("solution.py",)
+    )
+    runner.runtime.readable_files = ("solution.py", "interface.py")
+    record = runner.run_episode(task(), CONFIG)
+    assert record.ended_by == ErrorCode.SUBMITTED
+    assert runner.observations[0].data["content"] == "API = 1\n"
+    assert runner.observations[1].error_code == ErrorCode.PERMISSION_DENIED

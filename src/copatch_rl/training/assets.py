@@ -251,17 +251,17 @@ def verify_assets(
     return VerifiedAssets(assets, config.local.role_assets)
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    """Run the local asset verifier CLI."""
-    parser = argparse.ArgumentParser(
-        description="Check local SHA-256 digests and pinned revision fields."
-    )
+def add_verify_arguments(parser: argparse.ArgumentParser) -> None:
+    """Share the verifier arguments between the standalone and app CLIs."""
     parser.add_argument("--config", type=Path, required=True, help="Asset registry TOML")
     parser.add_argument("--root", type=Path, help=f"Asset root (defaults to {_ROOT_ENV})")
     parser.add_argument(
         "--asset", dest="asset_ids", action="append", help="Select an enabled asset"
     )
-    args = parser.parse_args(argv)
+
+
+def verify_command(args: argparse.Namespace) -> int:
+    """Validate the selected assets and print the checked identities."""
     try:
         result = verify_assets(args.config, root=args.root, asset_ids=args.asset_ids)
     except AssetError as error:
@@ -270,3 +270,30 @@ def main(argv: Sequence[str] | None = None) -> int:
     for asset in result.assets.values():
         print(f"{asset.asset_id}: verified {asset.revision} sha256:{asset.checksum}")
     return 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run the local asset verifier CLI."""
+    parser = argparse.ArgumentParser(
+        description="Check local SHA-256 digests and pinned revision fields."
+    )
+    add_verify_arguments(parser)
+    return verify_command(parser.parse_args(argv))
+
+
+def copatch_main(argv: Sequence[str] | None = None) -> int:
+    """Use the application CLI when installed, with standalone asset verification."""
+    try:
+        from copatch_rl.app.cli import main as app_main
+    except ModuleNotFoundError as error:
+        if error.name not in {"copatch_rl.app", "copatch_rl.app.cli"}:
+            raise
+    else:
+        return app_main(None if argv is None else list(argv))
+
+    parser = argparse.ArgumentParser(prog="copatch")
+    commands = parser.add_subparsers(dest="command", required=True)
+    assets = commands.add_parser("assets", help="Check registered local assets")
+    subcommands = assets.add_subparsers(dest="asset_command", required=True)
+    add_verify_arguments(subcommands.add_parser("verify", help="Check revisions and digests"))
+    return verify_command(parser.parse_args(argv))

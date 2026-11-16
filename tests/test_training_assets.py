@@ -4,7 +4,7 @@ from typing import NamedTuple
 
 import pytest
 
-from copatch_rl.training.assets import AssetError, asset_sha256, main, verify_assets
+from copatch_rl.training.assets import AssetError, asset_sha256, copatch_main, main, verify_assets
 
 
 class RegistryFixture(NamedTuple):
@@ -157,3 +157,23 @@ def test_cli_reports_failure_without_an_asset_root_or_contents(
     (registry.root / "models/main/config.json").unlink()
     assert main([*args, "--root", str(registry.root)]) == 1
     assert "main_qwen: SHA-256 mismatch" in capsys.readouterr().err
+
+
+def test_copatch_verifies_local_assets(
+    registry: RegistryFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    args = [
+        "assets",
+        "verify",
+        "--config",
+        str(registry.config),
+        "--root",
+        str(registry.root),
+        "--asset",
+        "main_qwen",
+    ]
+    assert copatch_main(args) == 0
+    assert "main_qwen: verified" in capsys.readouterr().out
+    (registry.root / "models/main/config.json").write_text("changed")
+    assert copatch_main(args) == 1
+    assert "SHA-256 mismatch" in capsys.readouterr().err

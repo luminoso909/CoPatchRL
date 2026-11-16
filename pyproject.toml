@@ -6,6 +6,9 @@ readme = "README.md"
 requires-python = ">=3.11,<3.12"
 dependencies = ["pydantic>=2.10,<3"]
 
+[project.scripts]
+copatch = "copatch_rl.training.assets:copatch_main"
+
 [build-system]
 requires = ["setuptools==84.2.1"]
 build-backend = "setuptools.build_meta"

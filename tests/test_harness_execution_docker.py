@@ -19,6 +19,7 @@ from copatch_rl.contracts import (
     TaskSpec,
     TokenUsage,
 )
+from copatch_rl.harness.evaluation import convert_events
 from copatch_rl.harness.execution import CExecutionBackend
 
 pytestmark = pytest.mark.skipif(
@@ -109,7 +110,8 @@ def _response(action=None, text=""):
     )
 
 
-def test_runtime_c_real_docker_dynamic_delegation_and_independent_grading(tmp_path):
+@pytest.mark.parametrize("resume", [False, True])
+def test_runtime_c_real_docker_dynamic_delegation_and_independent_grading(tmp_path, resume):
     workflow = pytest.importorskip("copatch_rl.harness.workflow")
     fake = pytest.importorskip("copatch_rl.models.fake")
     backend, grader = setup_c(tmp_path)
@@ -161,7 +163,31 @@ def test_runtime_c_real_docker_dynamic_delegation_and_independent_grading(tmp_pa
         private_suite_id="private-hidden-positive",
     )
     runner = workflow.EpisodeRunner(runtime)
-    record = runner.run_episode(task, RunConfig(mode="local", policy_version="fixture-v1", seed=0))
+    config = RunConfig(mode="local", policy_version="fixture-v1", seed=0)
+    all_clients = [main, *subs.values()]
+    if resume:
+        with pytest.raises(workflow.EpisodePaused):
+            runner.run_episode(task, config, episode_id="resume-case", pause_after_steps=3)
+        resumed_backend, grader = setup_c(tmp_path, resume=True)
+        resumed_main = fake.FakeClient(
+            {
+                Role.MAIN: [
+                    _response(Action(tool_name=tool, arguments=args, main_step=i))
+                    for i, (tool, args) in enumerate(actions)
+                    if i >= 3
+                ]
+            }
+        )
+        resumed_subs = {role: fake.FakeClient({role: []}) for role in subs}
+        resumed_runtime = workflow.Runtime(
+            resumed_main, resumed_subs, resumed_backend, tmp_path / "artifacts"
+        )
+        runner = workflow.EpisodeRunner(resumed_runtime)
+        record = runner.resume_episode("resume-case")
+        backend = resumed_backend
+        all_clients.extend([resumed_main, *resumed_subs.values()])
+    else:
+        record = runner.run_episode(task, config)
     assert record.ended_by == ErrorCode.SUBMITTED
     assert record.grade is None
     assert grader.score(record.final_snapshot_id, task.task_id).status == "SUCCESS"
@@ -172,6 +198,22 @@ def test_runtime_c_real_docker_dynamic_delegation_and_independent_grading(tmp_pa
     assert len(test_events) == 1
     assert test_events[0]["observation"]["data"]["passed"] == 1
     assert all(e["synthetic"] for e in events if e["kind"] in {"action", "observation"})
-    requests = [request for client in [main, *subs.values()] for request in client.requests]
+    trajectories = pytest.importorskip("copatch_rl.data.trajectories")
+    projected = convert_events(events)
+    # Independent test oracle: this scenario mutates source only at step 2's patch.
+    expected_hashes = {
+        (row["episode_id"], row["sequence"]): (
+            backend.initial_hash
+            if original["main_step"] < 2 or (original["main_step"] == 2 and row["kind"] == "action")
+            else backend.code_hash()
+        )
+        for row in projected
+        for original in events
+        if original["event_id"] == row["event_id"]
+    }
+    validation = trajectories.validate(projected, expected_hashes, mode="sft")
+    assert validation.valid, validation.errors
+    assert validation.synthetic
+    requests = [request for client in all_clients for request in client.requests]
     assert "private-hidden-positive" not in repr(requests)
     assert "host-only-initial" not in repr(requests)

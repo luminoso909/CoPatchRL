@@ -175,6 +175,14 @@ def test_dynamic_feedback_driven_repair(tmp_path):
     assert backend.files["solution.py"] == "value = 2\n"
     assert any(r == Role.REVIEWER for r, *_ in client.calls)
     assert any(o.error_code == ErrorCode.TEST_FAILED for o in runner.observations)
+    delegated = [
+        json.loads(messages[-1].content)
+        for role, messages, *_ in client.calls
+        if role == Role.REVIEWER
+    ]
+    evidence = delegated[0]["public_evidence"]
+    assert any(e["observation"]["error_code"] == "TEST_FAILED" for e in evidence)
+    assert all(e["observation"]["code_hash"] == delegated[0]["code_hash"] for e in evidence)
 
 
 @pytest.mark.parametrize("workflow", ["fixed", "single"])
@@ -315,6 +323,33 @@ def test_unbound_entrypoint_fails_explicitly():
         run_episode(task(), CONFIG)
 
 
+def test_fixed_coder_receives_planner_and_reviewer_content(tmp_path):
+    runner, client, _ = setup(tmp_path, workflow="fixed", results=("SUCCESS", "SUCCESS"))
+    runner.run_episode(task(), CONFIG)
+    coders = [
+        json.loads(messages[-1].content)
+        for role, messages, *_ in client.calls
+        if role == Role.CODER
+    ]
+    assert len(coders) == 2
+    first_feedback = json.loads(coders[0]["instruction"]["feedback"])
+    second_feedback = json.loads(coders[1]["instruction"]["feedback"])
+    assert first_feedback[0]["data"]["role"] == "planner"
+    assert first_feedback[0]["data"]["text"] == "Use public evidence."
+    assert any(x["data"].get("role") == "reviewer" and x["data"]["text"] for x in second_feedback)
+
+
+def test_terminal_resume_restores_submitted_snapshot_into_new_backend(tmp_path):
+    original, _, _ = setup(tmp_path)
+    record = original.run_episode(task(), CONFIG)
+    resumed, client, backend = setup(tmp_path)
+    assert backend.files["solution.py"] == "value = 0\n"
+    assert resumed.resume_episode(record.episode_id) == record
+    assert backend.files["solution.py"] == "value = 2\n"
+    assert record.final_snapshot_id in backend.snapshots
+    assert client.calls == []
+
+
 def test_failed_real_call_records_unknown_cost_and_safe_provider_metadata(tmp_path):
     main = ScriptClient([RuntimeError("secret")])
     main.synthetic = False
@@ -407,3 +442,34 @@ def test_readonly_public_file_can_be_read_but_not_patched(tmp_path):
     assert record.ended_by == ErrorCode.SUBMITTED
     assert runner.observations[0].data["content"] == "API = 1\n"
     assert runner.observations[1].error_code == ErrorCode.PERMISSION_DENIED
+
+
+def test_executor_receives_remaining_episode_deadline(tmp_path):
+    runner, _, backend = setup(tmp_path, [DIRECT[2], DIRECT[3]])
+    original = backend.run_public_tests_limited
+    seen = []
+
+    def limited(suite, timeout):
+        seen.append(timeout)
+        return original(suite, timeout)
+
+    backend.run_public_tests_limited = limited
+    record = runner.run_episode(task(wall_time_seconds=10), CONFIG)
+    assert record.ended_by == ErrorCode.SUBMITTED
+    assert len(seen) == 1 and 0 < seen[0] <= 10
+
+
+def test_overbudget_response_still_records_actual_cost(tmp_path):
+    runner, _, _ = setup(tmp_path, [DIRECT[3]], client=ScriptClient([DIRECT[3]], tokens=10))
+    runner.runtime.prices = {Role.MAIN: (2.0, 4.0)}
+    record = runner.run_episode(task(max_generated_tokens=5), CONFIG)
+    assert record.ended_by == ErrorCode.BUDGET_EXHAUSTED
+    assert record.cost_usd == pytest.approx((5 * 2 + 10 * 4) / 1e6)
+
+
+@pytest.mark.parametrize("price", [float("nan"), float("inf"), -1.0])
+def test_invalid_price_is_rejected_before_calls(tmp_path, price):
+    runner, _, _ = setup(tmp_path)
+    runner.runtime.prices = {Role.MAIN: (price, 0.0)}
+    with pytest.raises(ValueError, match="pricing"):
+        runner.runtime.__post_init__()

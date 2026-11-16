@@ -49,15 +49,25 @@ class Context:
     def sub_view(
         self, role: Role, instruction: dict, files: dict[str, str], code_hash: str
     ) -> list[Message]:
-        content = json.dumps(
-            {
-                "task": self.public_task.model_dump(mode="json"),
-                "instruction": instruction,
-                "files": files,
-                "code_hash": code_hash,
-            },
-            ensure_ascii=False,
-        )
+        payload = {
+            "task": self.public_task.model_dump(mode="json"),
+            "instruction": instruction,
+            "files": files,
+            "code_hash": code_hash,
+            "public_evidence": [],
+        }
+        content = json.dumps(payload, ensure_ascii=False)
         if len(content) + len(prompt(role)) > self.max_chars:
             raise ValueError("Sub context exceeds configured limit")
+        # Each delegated call gets a fresh context, with public evidence explicitly
+        # bound to this source version. No Main hidden state or sibling chat leaks.
+        for entry in reversed(self.history):
+            if entry["observation"]["code_hash"] != code_hash:
+                continue
+            payload["public_evidence"].insert(0, entry)
+            candidate = json.dumps(payload, ensure_ascii=False)
+            if len(candidate) + len(prompt(role)) > self.max_chars:
+                payload["public_evidence"].pop(0)
+                break
+            content = candidate
         return [Message(role="system", content=prompt(role)), Message(role="user", content=content)]

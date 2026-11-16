@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import math
 import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -61,8 +62,11 @@ class Runtime:
             raise ValueError("unknown workflow")
         if self.context_chars < 1000 or self.file_bytes < 1:
             raise ValueError("invalid context or file limit")
-        if any(p < 0 for pair in self.prices.values() for p in pair):
-            raise ValueError("negative pricing")
+        if any(
+            len(pair) != 2 or any(not math.isfinite(p) or p < 0 for p in pair)
+            for pair in self.prices.values()
+        ):
+            raise ValueError("pricing must contain two finite nonnegative rates per role")
         if self.workflow == "dynamic":
             main_model = getattr(self.main_client, "model", None)
             for client in self.sub_clients.values():
@@ -252,6 +256,7 @@ class EpisodeRunner:
             )
             raise
         if not isinstance(response, ModelResponse):
+            self.cost_complete = False
             raise ValueError("model adapter did not return ModelResponse")
         metadata = getattr(client, "metadata_for", lambda _: {})(trace)
         self._emit(
@@ -261,17 +266,12 @@ class EpisodeRunner:
             response=response.model_dump(mode="json"),
             provider=metadata,
         )
-        if response.main_generation is not None:
-            if role != Role.MAIN or response.main_generation.main_step != trace.main_step:
-                raise ValueError("sampling segment has wrong role or step")
-            self.generations.append(response.main_generation)
         self.model_revisions[role] = (
             response.model_revision or f"unversioned:{response.returned_model}"
         )
         if response.usage is None:
             self.cost_complete = False
             raise ValueError("model usage unavailable; cannot enforce token budget")
-        self.budget.charge_tokens(response.usage.output_tokens)
         if role in self.runtime.prices:
             inp, out = self.runtime.prices[role]
             self.known_cost += (
@@ -279,6 +279,11 @@ class EpisodeRunner:
             ) / 1e6
         elif not getattr(client, "synthetic", False):
             self.cost_complete = False
+        self.budget.charge_tokens(response.usage.output_tokens)
+        if response.main_generation is not None:
+            if role != Role.MAIN or response.main_generation.main_step != trace.main_step:
+                raise ValueError("sampling segment has wrong role or step")
+            self.generations.append(response.main_generation)
         self.budget.check_time()
         return response
 
@@ -309,7 +314,13 @@ class EpisodeRunner:
                 {
                     "instruction": "Implement or repair the public task using current feedback.",
                     "files": list(self.task.allowed_files),
-                    "feedback": self.observations[-1].summary if self.observations else "",
+                    "feedback": json.dumps(
+                        [
+                            o.model_dump(mode="json")
+                            for o in self.observations
+                            if o.code_hash == code_hash
+                        ]
+                    ),
                 },
             )
         elif phase == "patch":
@@ -396,7 +407,9 @@ class EpisodeRunner:
             )
             return "Patch applied", {"code_hash": new_hash}, None
         if action.tool_name == ToolName.RUN_PUBLIC_TESTS:
-            feedback = self.runtime.backend.run_public_tests(str(action.arguments["test_suite_id"]))
+            feedback = self.runtime.backend.run_public_tests_limited(
+                str(action.arguments["test_suite_id"]), self.budget.remaining_seconds()
+            )
             if feedback.code_hash is None:
                 raise BackendError(
                     ErrorCode.INFRA_ERROR, "executor cannot bind feedback to a source hash"
@@ -597,6 +610,7 @@ class EpisodeRunner:
         if state["record"] is not None:
             if len(current) != state["event_count"]:
                 raise ValueError("terminal checkpoint does not match the event log")
+            self.runtime.backend.restore_state(state["backend"])
             return EpisodeRecord.model_validate(state["record"])
         self.task = TaskSpec.model_validate(state["task"])
         self.config = RunConfig.model_validate(state["config"])

@@ -1,0 +1,155 @@
+"""Run against C's actual package in the C+B integration worktree, not replacement classes."""
+
+from dataclasses import replace
+
+import pytest
+
+from copatch_rl.contracts import ErrorCode
+from copatch_rl.harness.execution import BackendError, CExecutionBackend
+
+workspace_module = pytest.importorskip("copatch_rl.execution.workspace")
+public_module = pytest.importorskip("copatch_rl.execution.public_tests")
+sandbox_module = pytest.importorskip("copatch_rl.execution.sandbox")
+grader_module = pytest.importorskip("copatch_rl.execution.grader")
+
+INITIAL = "def f():\n    return 0\n"
+PATCH = (
+    "--- a/solution.py\n+++ b/solution.py\n@@ -1,2 +1,2 @@\n"
+    " def f():\n-    return 0\n+    return 1\n"
+)
+
+
+def make_backend(tmp_path, *, workspace_id="w", store=None):
+    initial = tmp_path / "initial"
+    initial.mkdir(exist_ok=True)
+    (initial / "solution.py").write_text(INITIAL)
+    (initial / "read_only.py").write_text("READ_ONLY = True\n")
+    calls = []
+
+    def runner(snapshot, entrypoint, image, limits):
+        # Mock only the process boundary; C compares the returned value and counts.
+        calls.append(snapshot)
+        value = b"1" if b"return 1" in dict(snapshot.files)["solution.py"] else b"0"
+        return sandbox_module.ExecutionResult(
+            "EXITED", 0, value, False, snapshot.code_hash, image, "fixture-platform"
+        )
+
+    suite = public_module.PublicSuite(
+        "public", "task", "solution.py", "f", (public_module.PublicCase("one", "[]", "1"),)
+    )
+    backend = CExecutionBackend.create(
+        task_id="task",
+        workspace_id=workspace_id,
+        root=tmp_path / "runs",
+        initial_root=initial,
+        readable_files=("solution.py", "read_only.py"),
+        allowed_files=("solution.py",),
+        new_files=("added.py",),
+        suite_id="public",
+        suites={"public": suite},
+        image="fixture-image",
+        snapshot_store=store,
+        runner=runner,
+        synthetic=True,
+    )
+    return backend, calls, runner
+
+
+def test_real_c_workspace_executor_submit_and_grader(tmp_path):
+    store = {}
+    backend, calls, runner = make_backend(tmp_path, store=store)
+    initial = backend.initial_hash
+    first = backend.run_public_tests("public")
+    assert first.status == "TEST_FAILED"
+    assert first.code_hash == initial
+    assert first.data["failed"] == 1
+    new_hash = backend.apply_patch("solution.py", PATCH, initial)
+    assert new_hash != initial
+    assert backend.run_public_tests("public").status == "SUCCESS"
+    assert len(calls) == 2
+    assert backend.submit("s1") == "s1"
+    assert isinstance(store["s1"], grader_module.Frozen)
+    assert store["s1"].snapshot.code_hash == new_hash
+    grader = grader_module.Grader(
+        store,
+        {"task": grader_module.Task("solution.py", "f", (grader_module.Case("[]", "1"),))},
+        "fixture-image",
+        runner=runner,
+    )
+    assert grader.score("s1", "task").status == "SUCCESS"
+    with pytest.raises(BackendError) as error:
+        backend.apply_patch("solution.py", PATCH, new_hash)
+    assert error.value.code == ErrorCode.PERMISSION_DENIED
+
+
+def test_c_checkpoint_restores_fresh_directory_and_rebinds_executor(tmp_path):
+    store = {}
+    backend, _, _ = make_backend(tmp_path, store=store)
+    backend.apply_patch("solution.py", PATCH, backend.code_hash())
+    create = "--- /dev/null\n+++ b/added.py\n@@ -0,0 +1 @@\n+new\n"
+    backend.apply_patch("added.py", create, backend.code_hash())
+    state = backend.export_state()
+    old_workspace = backend._workspace
+    backend.restore_state(state)
+    assert backend._workspace is not old_workspace
+    assert backend.read_file("added.py") == "new\n"
+    assert backend.run_public_tests("public").status == "SUCCESS"
+    backend.submit("done")
+    submitted = backend.export_state()
+    backend.restore_state(submitted)
+    assert backend.code_hash() == submitted["code_hash"]
+    assert "done" in store
+    with pytest.raises(BackendError):
+        backend.submit("other")
+
+
+def test_c_permissions_hash_mismatch_and_null_feedback(tmp_path):
+    backend, _, _ = make_backend(tmp_path)
+    with pytest.raises(BackendError) as error:
+        backend.apply_patch("read_only.py", PATCH, backend.code_hash())
+    assert error.value.code == ErrorCode.PERMISSION_DENIED
+    with pytest.raises(BackendError) as error:
+        backend.apply_patch("solution.py", PATCH, "stale")
+    assert error.value.code == ErrorCode.INVALID_ACTION
+    assert backend.run_public_tests("wrong").status == "PERMISSION_DENIED"
+    backend._executor = public_module.Executor({}, {}, "fixture-image")
+    result = backend.run_public_tests("public")
+    assert result.status == "PERMISSION_DENIED"
+    assert result.code_hash is None
+
+
+def test_c_restore_rejects_changed_initial_asset_and_keeps_live_workspace(tmp_path):
+    backend, _, _ = make_backend(tmp_path)
+    state = backend.export_state()
+    (tmp_path / "initial" / "solution.py").write_text("changed")
+    with pytest.raises(BackendError) as error:
+        backend.restore_state(state)
+    assert error.value.code == ErrorCode.INFRA_ERROR
+    assert backend.read_file("solution.py") == INITIAL
+
+
+def test_c_rejects_snapshot_collision_without_freezing_workspace(tmp_path):
+    store = {}
+    backend, _, _ = make_backend(tmp_path, store=store)
+    snapshot = backend._workspace.snapshot("collision")
+    store["collision"] = grader_module.Frozen(
+        "other", replace(snapshot, code_hash="other"), "other"
+    )
+    with pytest.raises(BackendError):
+        backend.submit("collision")
+    backend.apply_patch("solution.py", PATCH, backend.code_hash())
+    assert backend.submit("available") == "available"
+
+
+def test_c_symlink_change_never_returns_host_content(tmp_path):
+    backend, _, _ = make_backend(tmp_path)
+    external = tmp_path / "private.txt"
+    external.write_text("private content")
+    target = tmp_path / "runs" / "w" / "project" / "solution.py"
+    target.unlink()
+    target.symlink_to(external)
+    with pytest.raises(BackendError) as error:
+        backend.read_file("solution.py")
+    assert "private content" not in str(error.value)
+    with pytest.raises(BackendError):
+        backend.code_hash()

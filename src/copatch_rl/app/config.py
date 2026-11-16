@@ -19,7 +19,8 @@ def _path(value: str, base: Path) -> Path:
 
 def _local(values: dict[str, Any], base: Path, role_group: str) -> LocalModelClient:
     options = dict(values)
-    options.pop("backend", None)
+    if options.pop("backend", "local") != "local":
+        raise ValueError("Main and local frozen clients require a local backend")
     if options.get("role_group", role_group) != role_group:
         raise ValueError("configured role group differs from client ownership")
     options["role_group"] = role_group

@@ -148,6 +148,8 @@ def make_server(
                 self._send(202, result)
             except (ValueError, TypeError, KeyError, UnicodeError):
                 self._send(400, {"error": "invalid or conflicting request"})
+            except (OSError, RuntimeError):
+                self._send(503, {"error": "request store unavailable"})
 
     server = ThreadingHTTPServer((host, port), Handler)
     server.daemon_threads = True

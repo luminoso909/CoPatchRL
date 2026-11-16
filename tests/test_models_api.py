@@ -1,4 +1,7 @@
 import json
+import socket
+import threading
+import time
 import urllib.error
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -380,3 +383,91 @@ def test_actual_urllib_transport_on_loopback(status):
         server.shutdown()
         thread.join(timeout=2)
         server.server_close()
+
+
+@pytest.mark.parametrize("slow_part", ["headers", "body"])
+def test_total_deadline_stops_slow_trickle_and_cleans_timer(slow_part):
+    timers_before = {
+        thread.ident for thread in threading.enumerate() if isinstance(thread, threading.Timer)
+    }
+    body = reply(usage={"prompt_tokens": 1, "completion_tokens": 1}).body
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            headers = f"HTTP/1.1 200 OK\r\nContent-Length: {len(body)}\r\n\r\n".encode()
+            try:
+                if slow_part == "body":
+                    self.connection.sendall(headers)
+                    stream = body
+                else:
+                    stream = headers + body
+                for index in range(0, len(stream), 2):
+                    self.connection.sendall(stream[index : index + 2])
+                    time.sleep(0.02)  # Each socket read is timely; the total response is not.
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        client = OpenAICompatibleClient(
+            replace(SETTINGS, endpoint=f"http://127.0.0.1:{server.server_port}/chat", max_retries=0)
+        )
+        start = time.monotonic()
+        with pytest.raises(ModelCallError) as error:
+            client.generate_limited(
+                Role.CODER, [], [], RUN, TRACE, max_output_tokens=3, timeout=0.15
+            )
+        elapsed = time.monotonic() - start
+        assert error.value.code == ErrorCode.TIMEOUT
+        assert elapsed < 0.6  # Full trickled response would take more than 1.5 seconds.
+        assert {
+            t.ident for t in threading.enumerate() if isinstance(t, threading.Timer)
+        } == timers_before
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+
+def test_tls_handshake_obeys_total_deadline_and_closes_connection():
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    port = listener.getsockname()[1]
+    peer_closed = threading.Event()
+
+    def stall_tls():
+        connection, _ = listener.accept()
+        with connection:
+            connection.settimeout(2)
+            try:
+                while connection.recv(4096):
+                    pass  # Read ClientHello but never send ServerHello.
+                peer_closed.set()
+            except (ConnectionResetError, OSError):
+                peer_closed.set()
+
+    thread = Thread(target=stall_tls)
+    thread.start()
+    try:
+        client = OpenAICompatibleClient(
+            replace(SETTINGS, endpoint=f"https://127.0.0.1:{port}/chat", max_retries=0)
+        )
+        start = time.monotonic()
+        with pytest.raises(ModelCallError) as error:
+            client.generate_limited(
+                Role.CODER, [], [], RUN, TRACE, max_output_tokens=3, timeout=0.15
+            )
+        assert error.value.code == ErrorCode.TIMEOUT
+        assert time.monotonic() - start < 0.6
+        assert peer_closed.wait(0.5)
+    finally:
+        listener.close()
+        thread.join(timeout=2)
+        assert not thread.is_alive()

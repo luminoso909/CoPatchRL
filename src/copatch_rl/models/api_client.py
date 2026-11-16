@@ -4,11 +4,13 @@ Hybrid uses this for frozen Sub calls. An injected transport is a test seam,
 not an implicit fallback to another provider or a declaration of real evidence.
 """
 
+import http.client
 import json
 import math
 import os
 import re
 import socket
+import ssl
 import time
 import urllib.error
 import urllib.parse
@@ -16,7 +18,7 @@ import urllib.request
 from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from threading import Lock
+from threading import Lock, Timer
 from typing import Any
 
 from pydantic import ValidationError
@@ -112,19 +114,129 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+class _Deadline:
+    """Close this request's sockets at its total deadline, including slow headers/body."""
+
+    def __init__(self, timeout: float) -> None:
+        self.expired = False
+        self._lock = Lock()
+        self._sockets: list[socket.socket] = []
+        self._timer = Timer(timeout, self._expire)
+        self._timer.start()
+
+    @staticmethod
+    def _close(sock: socket.socket) -> None:
+        try:
+            sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        sock.close()
+
+    def _expire(self) -> None:
+        with self._lock:
+            self.expired = True
+            sockets = tuple(self._sockets)
+        for sock in sockets:
+            self._close(sock)
+
+    def attach(self, sock: socket.socket) -> None:
+        with self._lock:
+            expired = self.expired
+            if not expired:
+                self._sockets.append(sock)
+        if expired:
+            self._close(sock)
+            raise TimeoutError("HTTP request deadline exceeded")
+
+    def connect_socket(
+        self, address: tuple[str, int], timeout: float, source_address: Any
+    ) -> socket.socket:
+        # socket.create_connection owns DNS/TCP setup; attach immediately when a
+        # socket exists so proxy CONNECT and TLS reads also share the deadline.
+        sock = socket.create_connection(address, timeout, source_address)
+        self.attach(sock)
+        return sock
+
+    def close(self) -> None:
+        self._timer.cancel()
+        self._timer.join()
+        for sock in self._sockets:
+            self._close(sock)
+
+
+class _HTTPConnection(http.client.HTTPConnection):
+    def __init__(self, *args: Any, deadline: _Deadline, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._create_connection = deadline.connect_socket
+
+
+class _HTTPSConnection(http.client.HTTPSConnection):
+    def __init__(self, *args: Any, deadline: _Deadline, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._deadline = deadline
+        self._create_connection = deadline.connect_socket
+        self._tls_context = kwargs["context"]
+
+    def connect(self) -> None:
+        http.client.HTTPConnection.connect(self)
+        self.sock = self._tls_context.wrap_socket(
+            self.sock,
+            server_hostname=self._tunnel_host or self.host,
+            do_handshake_on_connect=False,
+        )
+        self._deadline.attach(self.sock)
+        self.sock.do_handshake()
+
+
+class _HTTPHandler(urllib.request.HTTPHandler):
+    def __init__(self, deadline: _Deadline) -> None:
+        super().__init__()
+        self._deadline = deadline
+
+    def http_open(self, request: Any) -> Any:
+        return self.do_open(_HTTPConnection, request, deadline=self._deadline)
+
+
+class _HTTPSHandler(urllib.request.HTTPSHandler):
+    def __init__(self, deadline: _Deadline) -> None:
+        super().__init__()
+        self._deadline = deadline
+        self._tls_context = ssl.create_default_context()
+        self._tls_context.set_alpn_protocols(["http/1.1"])
+
+    def https_open(self, request: Any) -> Any:
+        return self.do_open(
+            _HTTPSConnection, request, deadline=self._deadline, context=self._tls_context
+        )
+
+
 def urllib_transport(request: HTTPRequest) -> HTTPResponse:
     outgoing = urllib.request.Request(
         request.url, data=request.body, headers=dict(request.headers), method="POST"
     )
-    opener = urllib.request.build_opener(_NoRedirect())
+    deadline = _Deadline(request.timeout)
     try:
+        opener = urllib.request.build_opener(
+            _NoRedirect(), _HTTPHandler(deadline), _HTTPSHandler(deadline)
+        )
         with opener.open(outgoing, timeout=request.timeout) as response:
             body = response.read(MAX_RESPONSE_BYTES + 1)
+            if deadline.expired:
+                raise TimeoutError("HTTP request deadline exceeded")
             return HTTPResponse(response.status, body, dict(response.headers))
     except urllib.error.HTTPError as exc:
         # Read no error body: it can contain echoed prompts, credentials or private context.
         with exc:
+            if deadline.expired:
+                raise TimeoutError("HTTP request deadline exceeded") from None
             return HTTPResponse(exc.code, b"", dict(exc.headers or {}))
+    except (OSError, urllib.error.URLError, http.client.HTTPException):
+        if deadline.expired:
+            raise TimeoutError("HTTP request deadline exceeded") from None
+        raise urllib.error.URLError("HTTP transport failed") from None
+    finally:
+        # No background request or deadline thread survives this synchronous transport.
+        deadline.close()
 
 
 class OpenAICompatibleClient:

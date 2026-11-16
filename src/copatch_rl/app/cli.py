@@ -114,7 +114,7 @@ def _parser() -> argparse.ArgumentParser:
     serve = commands.add_parser("serve", help="Start the loopback-only web application")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8765)
-    serve.add_argument("--artifacts", type=Path, default=Path("artifacts"))
+    serve.add_argument("--artifacts", type=Path)
     serve.add_argument("--task", type=Path)
     serve.add_argument("--config", type=Path)
     return parser
@@ -171,7 +171,7 @@ def main(argv: list[str] | None = None) -> int:
         service = (
             configured_service(args.task, args.config, args.artifacts)
             if args.task
-            else RunService(args.artifacts)
+            else RunService(args.artifacts or Path("artifacts"))
         )
         server = make_server(service, args.host, args.port)
         print(f"CoPatch-RL: http://{args.host}:{server.server_port}", file=sys.stderr)

@@ -473,3 +473,33 @@ def test_invalid_price_is_rejected_before_calls(tmp_path, price):
     runner.runtime.prices = {Role.MAIN: (price, 0.0)}
     with pytest.raises(ValueError, match="pricing"):
         runner.runtime.__post_init__()
+
+
+def test_incomplete_main_generation_cannot_export_partial_training_trajectory(tmp_path):
+    from copatch_rl.models import ModelCallError
+
+    client = ScriptClient(
+        [act("read_file", path="solution.py"), ModelCallError(ErrorCode.TIMEOUT, "timeout")],
+        sampling=True,
+    )
+    runner, _, backend = setup(tmp_path, client=client)
+    client.synthetic = False
+    backend.synthetic = False
+    runner.runtime.sub_clients = {}
+    record = runner.run_episode(task(), CONFIG, group_id="group-1")
+    assert record.ended_by == ErrorCode.TIMEOUT
+    assert len(runner.generations) == 1
+    with pytest.raises(ValueError, match="incomplete Main"):
+        runner.trajectory(record.episode_id)
+
+
+def test_unknown_prior_retry_usage_stops_episode_with_unknown_cost(tmp_path):
+    client = ScriptClient([DIRECT[3]])
+    client.metadata_for = lambda _: {"attempt_count": 2, "usage_unknown": True}
+    runner, _, _ = setup(tmp_path, client=client)
+    runner.runtime.prices = {Role.MAIN: (1.0, 1.0)}
+    result = runner.run_episode(task(), CONFIG)
+    assert result.cost_usd is None
+    assert result.ended_by == ErrorCode.MODEL_ERROR
+    assert result.final_snapshot_id is None
+    assert len(client.calls) == 1

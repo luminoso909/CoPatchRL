@@ -279,7 +279,11 @@ class EpisodeRunner:
             ) / 1e6
         elif not getattr(client, "synthetic", False):
             self.cost_complete = False
+        if metadata.get("usage_unknown"):
+            self.cost_complete = False
         self.budget.charge_tokens(response.usage.output_tokens)
+        if metadata.get("usage_unknown"):
+            raise ValueError("prior attempt usage unavailable; episode token budget is uncertain")
         if response.main_generation is not None:
             if role != Role.MAIN or response.main_generation.main_step != trace.main_step:
                 raise ValueError("sampling segment has wrong role or step")
@@ -656,15 +660,25 @@ class EpisodeRunner:
             raise ValueError("training export requires a terminal grouped episode")
         if state["synthetic"]:
             raise ValueError("synthetic episodes cannot be exported as real training trajectories")
+        events = self.events.read(episode_id)
+        main_requests = [e for e in events if e["kind"] == "model_request" and e["role"] == "main"]
         main_responses = [
-            e
-            for e in self.events.read(episode_id)
-            if e["kind"] == "model_response" and e["role"] == "main"
+            e for e in events if e["kind"] == "model_response" and e["role"] == "main"
         ]
+        if any(e["kind"] == "model_error" and e["role"] == "main" for e in events) or len(
+            main_requests
+        ) != len(main_responses):
+            raise ValueError("incomplete Main generation; cannot export a partial trajectory")
         if not main_responses or any(
             e["response"]["main_generation"] is None for e in main_responses
         ):
             raise ValueError("exact Main sampling data unavailable")
+        logged = [e["response"]["main_generation"] for e in main_responses]
+        if logged != state["generations"] or any(
+            request["trace"]["main_step"] != generation["main_step"]
+            for request, generation in zip(main_requests, logged, strict=True)
+        ):
+            raise ValueError("checkpoint sampling segments differ from actual model responses")
         if for_grpo and any(
             g["generation_params"].get("grpo_eligible") is False for g in state["generations"]
         ):

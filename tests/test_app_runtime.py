@@ -3,11 +3,12 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 
 import pytest
 
 from copatch_rl.app.cli import main, resume
-from copatch_rl.app.demo import CORRECT, build_demo
+from copatch_rl.app.demo import CORRECT, DemoClient, build_demo
 from copatch_rl.app.service import RunService
 from copatch_rl.harness.events import EventStore
 
@@ -169,3 +170,40 @@ def test_longest_run_id_leaves_room_for_session_suffixes(tmp_path: Path) -> None
         assert result["result"]["ended_by"] == "SUBMITTED"
     finally:
         service.close()
+
+
+def test_resume_waits_for_running_model_before_reading_checkpoint(tmp_path: Path, monkeypatch):
+    entered, release, resume_started = Event(), Event(), Event()
+    original = DemoClient.generate_limited
+
+    def blocked(self, *args, **kwargs):
+        if not entered.is_set():
+            entered.set()
+            assert release.wait(10), "test did not release the provider"
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(DemoClient, "generate_limited", blocked)
+    service = RunService(tmp_path)
+
+    def concurrent_resume():
+        resume_started.set()
+        return resume(tmp_path, "active")
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        try:
+            service.submit("active", {"path": "repair"})
+            assert entered.wait(5)
+            pending = pool.submit(concurrent_resume)
+            assert resume_started.wait(5)
+            with pytest.raises(TimeoutError):
+                pending.result(timeout=0.1)
+            release.set()
+            record = pending.result(timeout=10)
+            assert record["ended_by"] == "SUBMITTED"
+            events = EventStore(tmp_path).read("active")
+            assert not any(event["kind"] == "host_error" for event in events)
+            assert sum(event["kind"] == "episode_start" for event in events) == 1
+            assert sum(event["kind"] == "episode_end" for event in events) == 1
+        finally:
+            release.set()
+            service.close()

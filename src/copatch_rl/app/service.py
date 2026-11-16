@@ -12,7 +12,7 @@ from copatch_rl.app.demo import build_demo
 from copatch_rl.app.identity import validate_run_id
 from copatch_rl.contracts import RunConfig, TaskSpec
 from copatch_rl.harness.checkpoints import CheckpointStore
-from copatch_rl.harness.events import EventStore
+from copatch_rl.harness.events import EventStore, storage_lock
 from copatch_rl.harness.state_db import StateDB, canonical_json, validate_identifier
 from copatch_rl.harness.workflow import EpisodePaused, EpisodeRunner, Runtime
 
@@ -90,16 +90,18 @@ class RunService:
 
     def _execute(self, request_id: str, request: dict[str, Any]) -> None:
         try:
-            runtime, task, config = self.factory(request_id, request)
-            if runtime.artifacts.resolve() != self.artifacts.resolve():
-                raise ValueError("factory artifacts must match the service store")
-            record = EpisodeRunner(runtime).run_episode(
-                task,
-                config,
-                episode_id=request_id,
-                pause_after_steps=request.get("pause_after_steps"),
-            )
-            self.db.finish_run(request_id, record.model_dump(mode="json"))
+            # A CLI resume must wait until this worker commits its final/pause boundary.
+            with storage_lock(self.artifacts / f".resume-{request_id}.lock"):
+                runtime, task, config = self.factory(request_id, request)
+                if runtime.artifacts.resolve() != self.artifacts.resolve():
+                    raise ValueError("factory artifacts must match the service store")
+                record = EpisodeRunner(runtime).run_episode(
+                    task,
+                    config,
+                    episode_id=request_id,
+                    pause_after_steps=request.get("pause_after_steps"),
+                )
+                self.db.finish_run(request_id, record.model_dump(mode="json"))
         except EpisodePaused:
             self.db.finish_run(request_id, {"episode_id": request_id, "paused": True})
         except Exception as error:

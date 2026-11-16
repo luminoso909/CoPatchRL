@@ -41,6 +41,7 @@ class FixtureBackend:
         self._writable = checked_paths(existing if allowed_files is None else allowed_files)
         self._readable = checked_paths(existing | self._writable)
         self._initial = {name: text.encode("utf-8") for name, text in files.items()}
+        self._new_files = self._writable - self._initial.keys()
         self._files = dict(self._initial)
         self.initial_hash = source_hash(self._initial)
         self._submitted: str | None = None
@@ -79,7 +80,11 @@ class FixtureBackend:
         self._authorize(path)
         try:
             return self._files[path].decode("utf-8")
-        except (KeyError, UnicodeError) as exc:
+        except KeyError as exc:
+            if path in self._new_files:
+                return ""
+            raise BackendError(ErrorCode.TOOL_ERROR, "Original file is missing") from exc
+        except UnicodeError as exc:
             raise BackendError(ErrorCode.TOOL_ERROR, "File is unavailable as UTF-8 text") from exc
 
     def apply_patch(self, path: str, patch: str, base_hash: str) -> str:

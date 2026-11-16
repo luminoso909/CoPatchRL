@@ -118,3 +118,16 @@ def test_zero_deadline_preserves_fixture_test_schedule():
     fixture = backend()
     assert fixture.run_public_tests_limited("public", 0).status == "TIMEOUT"
     assert fixture.run_public_tests_limited("public", 1).status == "TEST_FAILED"
+
+
+def test_fixture_only_newly_authorized_absent_files_read_empty():
+    fixture = backend()
+    assert fixture.read_file("new.py") == ""
+    remove = "--- a/a.py\n+++ /dev/null\n@@ -1 +0,0 @@\n-old\n"
+    fixture.apply_patch("a.py", remove, fixture.code_hash())
+    with pytest.raises(BackendError) as error:
+        fixture.read_file("a.py")
+    assert error.value.code == ErrorCode.TOOL_ERROR
+    with pytest.raises(BackendError) as error:
+        fixture.read_file("unknown.py")
+    assert error.value.code == ErrorCode.PERMISSION_DENIED

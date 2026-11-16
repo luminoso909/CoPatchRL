@@ -221,3 +221,34 @@ def test_c_invalid_deadline_rejected(tmp_path, timeout):
     backend, _, _ = make_backend(tmp_path)
     with pytest.raises(ValueError):
         backend.run_public_tests_limited("public", timeout)
+
+
+def test_c_absent_new_target_is_empty_but_missing_original_is_error(tmp_path):
+    backend, _, _ = make_backend(tmp_path)
+    initial_hash = backend.code_hash()
+    assert backend.read_file("added.py") == ""
+    assert backend.code_hash() == initial_hash
+    create = "--- /dev/null\n+++ b/added.py\n@@ -0,0 +1 @@\n+created\n"
+    backend.apply_patch("added.py", create, backend.code_hash())
+    assert backend.read_file("added.py") == "created\n"
+    backend.restore_state(backend.export_state())
+    assert backend.read_file("added.py") == "created\n"
+    remove = "--- a/solution.py\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-def f():\n-    return 0\n"
+    backend.apply_patch("solution.py", remove, backend.code_hash())
+    with pytest.raises(BackendError) as error:
+        backend.read_file("solution.py")
+    assert error.value.code == ErrorCode.TOOL_ERROR
+    with pytest.raises(BackendError) as error:
+        backend.read_file("unknown.py")
+    assert error.value.code == ErrorCode.PERMISSION_DENIED
+
+
+def test_c_new_target_symlink_is_not_treated_as_empty(tmp_path):
+    backend, _, _ = make_backend(tmp_path)
+    secret = tmp_path / "secret.txt"
+    secret.write_text("private")
+    target = tmp_path / "runs" / "w" / "project" / "added.py"
+    target.symlink_to(secret)
+    with pytest.raises(BackendError) as error:
+        backend.read_file("added.py")
+    assert error.value.code == ErrorCode.PERMISSION_DENIED

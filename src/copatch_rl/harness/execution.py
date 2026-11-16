@@ -162,6 +162,7 @@ class CExecutionBackend:
         self._snapshot_store = {} if snapshot_store is None else snapshot_store
         self._restore_factory = restore_factory
         self._initial = dict(workspace.snapshot("initial").files)
+        self._new_files = self._writable - self._initial.keys()
         self.initial_hash = source_hash(self._initial)
         self._submitted: str | None = None
 
@@ -256,6 +257,13 @@ class CExecutionBackend:
         self._authorize(path)
         try:
             return self._workspace.read_file(path)
+        except FileNotFoundError as exc:
+            if path in self._new_files:
+                # An explicitly preauthorized creation target has no preimage yet.
+                # Only a genuine missing-file error is empty; permission failures,
+                # unknown paths, and missing original files still fail explicitly.
+                return ""
+            raise BackendError(ErrorCode.TOOL_ERROR, "Original file is missing") from exc
         except PermissionError as exc:
             raise BackendError(ErrorCode.PERMISSION_DENIED, "File access denied") from exc
         except (OSError, ValueError, UnicodeError) as exc:

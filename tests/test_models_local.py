@@ -101,7 +101,7 @@ def test_real_random_model_prefix_and_behavior_probabilities_align(tiny_model):
     assert sample.generation_params["grpo_eligible"] is True
     assert model.training is True
     assert all(parameter.grad is None for parameter in model.parameters())
-    assert any(parameter.requires_grad for parameter in model.parameters())
+    assert all(not parameter.requires_grad for parameter in model.parameters())
     # Recompute each exact real prefix with the random model, not fixture probabilities.
     model.eval()
     with torch.no_grad():
@@ -206,6 +206,11 @@ def test_local_deadline_restores_model_mode(tiny_model):
     handle.remove()
     assert error.value.code == ErrorCode.TIMEOUT
     assert model.training is True
+    metadata = client.metadata_for(TRACE)
+    assert metadata["usage_unknown"] is True
+    assert metadata["error_code"] == "TIMEOUT"
+    assert metadata["output_tokens_observed"] == 1
+    assert metadata["input_tokens"] > 0
 
 
 def test_load_existing_local_random_assets_without_network(tiny_model, tmp_path, monkeypatch):
@@ -258,3 +263,68 @@ def test_single_coder_can_emit_actions_without_main_training_segment(tiny_model)
     tokenizer.decode = original_decode
     assert response.action.main_step == TRACE.main_step
     assert response.main_generation is None
+
+
+def test_injected_main_lora_retains_training_flags_and_updates_only_adapter(tiny_model):
+    peft = pytest.importorskip("peft")
+    model, tokenizer = tiny_model
+    wrapped = peft.get_peft_model(
+        model,
+        peft.LoraConfig(
+            r=2,
+            lora_alpha=4,
+            target_modules=["c_attn"],
+            task_type="CAUSAL_LM",
+            fan_in_fan_out=True,
+        ),
+    )
+    # A can intentionally freeze some adapter parameters; the client must not unfreeze them.
+    next(
+        parameter for name, parameter in wrapped.named_parameters() if "lora_A" in name
+    ).requires_grad_(False)
+    flags_before = {
+        name: parameter.requires_grad
+        for name, parameter in wrapped.named_parameters()
+        if "lora_" in name
+    }
+    # Simulate an accidental trainable base weight in the supplied model.
+    base_name, base_parameter = next(
+        (name, parameter) for name, parameter in wrapped.named_parameters() if "lora_" not in name
+    )
+    base_parameter.requires_grad_(True)
+    client = LocalModelClient(MAIN, model=wrapped, tokenizer=tokenizer)
+    flags_after = {
+        name: parameter.requires_grad
+        for name, parameter in wrapped.named_parameters()
+        if "lora_" in name
+    }
+    assert flags_after == flags_before
+    assert all(not p.requires_grad for name, p in wrapped.named_parameters() if "lora_" not in name)
+    base_before = base_parameter.detach().clone()
+    trainable = [p for p in wrapped.parameters() if p.requires_grad]
+    adapter_before = [p.detach().clone() for p in trainable]
+    optimizer = torch.optim.SGD(trainable, lr=0.1)
+    wrapped.train()
+    ids = torch.tensor([[1, 2, 3, 4]])
+    wrapped(input_ids=ids, labels=ids).loss.backward()
+    assert any(p.grad is not None and p.grad.abs().sum() > 0 for p in trainable)
+    assert all(p.grad is None for name, p in wrapped.named_parameters() if "lora_" not in name)
+    optimizer.step()
+    assert torch.equal(base_before, base_parameter), base_name
+    assert any(not torch.equal(before, after) for before, after in zip(adapter_before, trainable))
+    client.generate(Role.MAIN, [], [ToolName.SUBMIT], RUN, TRACE)
+    assert flags_after == {
+        name: parameter.requires_grad
+        for name, parameter in wrapped.named_parameters()
+        if "lora_" in name
+    }
+
+
+def test_main_base_cannot_be_unfrozen_after_client_creation(tiny_model):
+    model, tokenizer = tiny_model
+    client = LocalModelClient(MAIN, model=model, tokenizer=tokenizer)
+    assert not any(parameter.requires_grad for parameter in model.parameters())
+    next(model.parameters()).requires_grad_(True)
+    with pytest.raises(ModelCallError) as error:
+        client.generate(Role.MAIN, [], [ToolName.SUBMIT], RUN, TRACE)
+    assert error.value.code == ErrorCode.PERMISSION_DENIED

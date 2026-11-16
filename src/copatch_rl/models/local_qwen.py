@@ -12,6 +12,7 @@ import hashlib
 import json
 import math
 import time
+from collections import OrderedDict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -112,6 +113,8 @@ class LocalModelClient:
         self._tokenizer = tokenizer
         self._clock = clock
         self._lock = Lock()
+        self._metadata_lock = Lock()
+        self._metadata: OrderedDict[tuple[str, str, int], dict[str, Any]] = OrderedDict()
         if model is not None:
             self._prepare_model()
 
@@ -120,13 +123,30 @@ class LocalModelClient:
         """The loaded instance, for owner-controlled optimizer/freeze assertions."""
         return self._model
 
+    def metadata_for(self, trace_ctx: TraceContext) -> dict[str, Any]:
+        key = (trace_ctx.episode_id, trace_ctx.session_id, trace_ctx.main_step)
+        with self._metadata_lock:
+            return dict(self._metadata.get(key, {}))
+
+    def _record_metadata(self, trace_ctx: TraceContext, **values: Any) -> None:
+        key = (trace_ctx.episode_id, trace_ctx.session_id, trace_ctx.main_step)
+        with self._metadata_lock:
+            self._metadata.setdefault(key, {}).update(values)
+            self._metadata.move_to_end(key)
+            while len(self._metadata) > 256:
+                self._metadata.popitem(last=False)
+
     def _prepare_model(self) -> None:
         if self.settings.role_group == "sub":
             if getattr(self._model, "peft_config", None):
                 raise ModelCallError(
                     ErrorCode.PERMISSION_DENIED, "Frozen Sub cannot share a PEFT Main model"
                 )
-            for parameter in self._model.parameters():
+        lora_parameters = self._lora_parameter_ids()
+        # A owns LoRA training state: preserve adapter flags exactly as supplied,
+        # and freeze every base parameter, including PEFT's optional saved heads/biases.
+        for parameter in self._model.parameters():
+            if id(parameter) not in lora_parameters:
                 parameter.requires_grad_(False)
         try:
             import torch
@@ -134,6 +154,32 @@ class LocalModelClient:
             self._model.to(device=self.settings.device, dtype=getattr(torch, self.settings.dtype))
         except (ImportError, RuntimeError, ValueError):
             raise ModelCallError(ErrorCode.MODEL_ERROR, "Local model device setup failed") from None
+
+    def _lora_parameter_ids(self) -> set[int]:
+        configs = getattr(self._model, "peft_config", None)
+        if not configs:
+            return set()
+        try:
+            from peft.tuners.lora.layer import LoraLayer
+
+            if any(config.peft_type != "LORA" for config in configs.values()):
+                raise ValueError("only LoRA is supported")
+        except (ImportError, AttributeError, ValueError):
+            raise ModelCallError(
+                ErrorCode.MODEL_ERROR, "Main requires a supported LoRA adapter"
+            ) from None
+        allowed: set[int] = set()
+        for layer in self._model.modules():
+            if isinstance(layer, LoraLayer):
+                for name in (*layer.adapter_layer_names, "lora_magnitude_vector"):
+                    component = getattr(layer, name, None)
+                    if component is not None:
+                        allowed.update(id(parameter) for parameter in component.parameters())
+        if not allowed:
+            raise ModelCallError(
+                ErrorCode.MODEL_ERROR, "Main LoRA parameters could not be identified"
+            )
+        return allowed
 
     def _load(self) -> None:
         if self._model is not None:
@@ -230,12 +276,26 @@ class LocalModelClient:
         deadline = start + min(timeout, self.settings.timeout)
         if not self._lock.acquire(timeout=max(0, deadline - self._clock())):
             raise ModelCallError(ErrorCode.TIMEOUT, "Local model client is busy")
+        self._record_metadata(
+            trace_ctx,
+            usage_unknown=True,
+            output_tokens_observed=0,
+            input_tokens=None,
+            request_id=None,
+            attempt_count=1,
+            error_code=None,
+        )
         try:
             self._load()
             return self._generate(
                 role, messages, tools, config, trace_ctx, max_output_tokens, start, deadline
             )
         except (ImportError, OSError, RuntimeError, ValueError, TypeError, AttributeError) as exc:
+            self._record_metadata(
+                trace_ctx,
+                usage_unknown=True,
+                error_code=exc.code.value if isinstance(exc, ModelCallError) else "MODEL_ERROR",
+            )
             if isinstance(exc, ModelCallError):
                 raise
             raise ModelCallError(ErrorCode.MODEL_ERROR, "Local model generation failed") from None
@@ -261,6 +321,12 @@ class LocalModelClient:
             raise ModelCallError(
                 ErrorCode.PERMISSION_DENIED, "Frozen Sub parameters became trainable"
             )
+        if role == Role.MAIN:
+            allowed = self._lora_parameter_ids()
+            if any(p.requires_grad and id(p) not in allowed for p in self._model.parameters()):
+                raise ModelCallError(
+                    ErrorCode.PERMISSION_DENIED, "Main base parameters became trainable"
+                )
         chat = public_messages(messages)
         if role == Role.MAIN or tools:
             instruction = (
@@ -291,6 +357,7 @@ class LocalModelClient:
                 ErrorCode.BUDGET_EXHAUSTED, "Local context limit would be exceeded"
             )
         input_ids = tuple(prefix[0].tolist())
+        self._record_metadata(trace_ctx, input_tokens=len(input_ids))
         seed_material = f"{config.seed}:{trace_ctx.session_id}:{trace_ctx.main_step}:{role.value}"
         seed = int.from_bytes(hashlib.sha256(seed_material.encode()).digest()[:8], "big") % (2**63)
         generator = torch.Generator(device="cpu").manual_seed(seed)
@@ -332,12 +399,13 @@ class LocalModelClient:
                             raise ModelCallError(ErrorCode.MODEL_ERROR, "Nonfinite local logits")
                         token = int(logits.argmax().item())
                         logprob = 0.0  # Actual greedy behavior assigns probability one.
+                    generated.append(token)
+                    probabilities.append(min(0.0, logprob))
+                    self._record_metadata(trace_ctx, output_tokens_observed=len(generated))
                     if self._clock() >= deadline:
                         raise ModelCallError(
                             ErrorCode.TIMEOUT, "Local model call deadline exceeded"
                         )
-                    generated.append(token)
-                    probabilities.append(min(0.0, logprob))
                     sequence = torch.cat(
                         (sequence, torch.tensor([[token]], device=sequence.device)), dim=1
                     )
@@ -371,7 +439,7 @@ class LocalModelClient:
                     "use_cache": False,
                 },
             )
-        return ModelResponse(
+        response = ModelResponse(
             requested_model=self.settings.model_id,
             returned_model=self.settings.model_id,
             model_revision=self.settings.revision,
@@ -383,3 +451,5 @@ class LocalModelClient:
             elapsed_ms=max(0, int((self._clock() - start) * 1000)),
             main_generation=generation,
         )
+        self._record_metadata(trace_ctx, usage_unknown=False)
+        return response

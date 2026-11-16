@@ -226,6 +226,20 @@ def test_failed_run_is_recorded_and_does_not_reset_claim(tmp_path: Path) -> None
     assert db.claim_run("run", "fp") is False
 
 
+def test_explicit_resume_can_replace_only_a_paused_result(tmp_path: Path) -> None:
+    db = StateDB(tmp_path / "state.sqlite3")
+    db.claim_run("run", "fp")
+    db.finish_run("run", {"episode_id": "run", "paused": True})
+    result = {"episode_id": "run", "ended_by": "SUBMITTED"}
+    with pytest.raises(ValueError, match="terminal"):
+        db.finish_run("run", result)
+    db.finish_run("run", result, resumed=True)
+    assert db.get_run("run")["result"] == result
+    assert db.claim_run("run", "fp") is False
+    with pytest.raises(ValueError, match="terminal"):
+        db.finish_run("run", {"episode_id": "run", "paused": True}, resumed=True)
+
+
 def test_migrates_empty_database_once_and_rejects_future_version(tmp_path: Path) -> None:
     path = tmp_path / "old.sqlite3"
     with sqlite3.connect(path) as db:

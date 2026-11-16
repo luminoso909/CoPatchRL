@@ -125,16 +125,24 @@ class StateDB:
             )
         return True
 
-    def finish_run(self, run_id: str, result: dict[str, Any]) -> None:
+    def finish_run(self, run_id: str, result: dict[str, Any], *, resumed: bool = False) -> None:
         encoded = canonical_json(result).decode("utf-8")
-        self._finish(run_id, "completed", encoded, None)
+        self._finish(run_id, "completed", encoded, None, allow_paused=resumed)
 
     def fail_run(self, run_id: str, error: str) -> None:
         if not isinstance(error, str) or not error:
             raise ValueError("failure must have a safe nonempty description")
         self._finish(run_id, "failed", None, error)
 
-    def _finish(self, run_id: str, status: str, result: str | None, error: str | None) -> None:
+    def _finish(
+        self,
+        run_id: str,
+        status: str,
+        result: str | None,
+        error: str | None,
+        *,
+        allow_paused: bool = False,
+    ) -> None:
         validate_identifier(run_id)
         with self._transaction() as db:
             row = db.execute("SELECT * FROM runs WHERE run_id = ?", (run_id,)).fetchone()
@@ -143,7 +151,14 @@ class StateDB:
             if row["status"] != "running":
                 if (row["status"], row["result"], row["error"]) == (status, result, error):
                     return
-                raise ValueError("run already has a different terminal result")
+                paused = canonical_json({"episode_id": run_id, "paused": True}).decode()
+                if not (
+                    allow_paused
+                    and row["status"] == status == "completed"
+                    and row["result"] == paused
+                    and row["error"] is None
+                ):
+                    raise ValueError("run already has a different terminal result")
             db.execute(
                 "UPDATE runs SET status=?, result=?, error=?, updated_at=? WHERE run_id=?",
                 (status, result, error, time.time(), run_id),

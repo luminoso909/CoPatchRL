@@ -16,6 +16,7 @@ from copatch_rl.app.service import RunService
 from copatch_rl.app.web import make_server
 from copatch_rl.harness.checkpoints import CheckpointStore
 from copatch_rl.harness.events import storage_lock
+from copatch_rl.harness.state_db import StateDB
 from copatch_rl.harness.workflow import EpisodePaused, EpisodeRunner
 
 
@@ -57,6 +58,10 @@ def _check_descriptor(descriptor: dict[str, Any]) -> None:
 def resume(artifacts: Path, episode_id: str, pause_after_steps: int | None = None) -> dict:
     validate_run_id(episode_id)
     with storage_lock(artifacts / f".resume-{episode_id}.lock"):
+        db = StateDB(artifacts / "app.sqlite3")
+        claim = db.get_run(episode_id)
+        if claim is None or claim["status"] == "failed":
+            raise ValueError("resume requires an existing running or paused request")
         metadata = CheckpointStore(artifacts / "requests").load(episode_id)
         descriptor, request = metadata["descriptor"], metadata["request"]
         if descriptor["source"] == "demo":
@@ -76,9 +81,11 @@ def resume(artifacts: Path, episode_id: str, pause_after_steps: int | None = Non
             record = EpisodeRunner(runtime).resume_episode(
                 episode_id, pause_after_steps=pause_after_steps
             )
-            return record.model_dump(mode="json")
+            result = record.model_dump(mode="json")
         except EpisodePaused:
-            return {"episode_id": episode_id, "paused": True}
+            result = {"episode_id": episode_id, "paused": True}
+        db.finish_run(episode_id, result, resumed=True)
+        return result
 
 
 def _parser() -> argparse.ArgumentParser:

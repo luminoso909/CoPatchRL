@@ -92,23 +92,27 @@ class RunService:
         try:
             # A CLI resume must wait until this worker commits its final/pause boundary.
             with storage_lock(self.artifacts / f".resume-{request_id}.lock"):
-                runtime, task, config = self.factory(request_id, request)
-                if runtime.artifacts.resolve() != self.artifacts.resolve():
-                    raise ValueError("factory artifacts must match the service store")
-                record = EpisodeRunner(runtime).run_episode(
-                    task,
-                    config,
-                    episode_id=request_id,
-                    pause_after_steps=request.get("pause_after_steps"),
-                )
-                self.db.finish_run(request_id, record.model_dump(mode="json"))
+                self._execute_locked(request_id, request)
+        finally:
+            self._capacity.release()
+
+    def _execute_locked(self, request_id: str, request: dict[str, Any]) -> None:
+        try:
+            runtime, task, config = self.factory(request_id, request)
+            if runtime.artifacts.resolve() != self.artifacts.resolve():
+                raise ValueError("factory artifacts must match the service store")
+            record = EpisodeRunner(runtime).run_episode(
+                task,
+                config,
+                episode_id=request_id,
+                pause_after_steps=request.get("pause_after_steps"),
+            )
+            self.db.finish_run(request_id, record.model_dump(mode="json"))
         except EpisodePaused:
             self.db.finish_run(request_id, {"episode_id": request_id, "paused": True})
         except Exception as error:
             # Messages from providers may contain credentials; only a class label is persisted.
             self.db.fail_run(request_id, type(error).__name__)
-        finally:
-            self._capacity.release()
 
     def inspect(self, run_id: str) -> dict[str, Any]:
         validate_identifier(run_id)

@@ -11,6 +11,8 @@ from copatch_rl.app.cli import main, resume
 from copatch_rl.app.demo import CORRECT, DemoClient, build_demo
 from copatch_rl.app.service import RunService
 from copatch_rl.harness.events import EventStore
+from copatch_rl.harness.state_db import StateDB
+from copatch_rl.harness.workflow import EpisodePaused, EpisodeRunner
 
 
 @pytest.mark.parametrize("path", ["direct", "repair"])
@@ -72,9 +74,47 @@ def test_resume_continues_committed_boundary_and_is_terminal_idempotent(tmp_path
         service.close()
     result = resume(tmp_path, "paused")
     assert result["ended_by"] == "SUBMITTED"
+    assert StateDB(tmp_path / "app.sqlite3").get_run("paused")["result"] == result
     events = EventStore(tmp_path).read("paused")
     assert resume(tmp_path, "paused") == result
     assert EventStore(tmp_path).read("paused") == events
+
+
+def test_resume_reconciles_running_claim_and_can_pause_again(tmp_path: Path) -> None:
+    service = RunService(tmp_path)
+    request = {"path": "repair", "workflow": "dynamic"}
+    try:
+        service.db.claim_run("crashed", "original-request")
+        service.requests.save("crashed", {"descriptor": service.descriptor, "request": request})
+        runtime, task, config = build_demo(tmp_path, "crashed", "repair")
+        with pytest.raises(EpisodePaused):
+            EpisodeRunner(runtime).run_episode(
+                task, config, episode_id="crashed", pause_after_steps=1
+            )
+        # Simulate a process ending after its checkpoint but before request status persistence.
+        assert service.db.get_run("crashed")["status"] == "running"
+    finally:
+        service.close()
+    assert resume(tmp_path, "crashed", pause_after_steps=2)["paused"]
+    db = StateDB(tmp_path / "app.sqlite3")
+    assert db.get_run("crashed")["result"] == {"episode_id": "crashed", "paused": True}
+    record = resume(tmp_path, "crashed")
+    assert record["ended_by"] == "SUBMITTED"
+    assert db.get_run("crashed")["status"] == "completed"
+    assert db.get_run("crashed")["result"] == record
+
+
+def test_failed_resume_preserves_existing_terminal_request(tmp_path: Path) -> None:
+    service = RunService(tmp_path)
+    try:
+        service.submit("terminal", {}, background=False)
+        before = service.db.get_run("terminal")
+    finally:
+        service.close()
+    EventStore(tmp_path).append("terminal", "unexpected-event")
+    with pytest.raises(ValueError, match="terminal checkpoint"):
+        resume(tmp_path, "terminal")
+    assert StateDB(tmp_path / "app.sqlite3").get_run("terminal") == before
 
 
 def test_factory_error_is_safe_and_durable(tmp_path: Path) -> None:

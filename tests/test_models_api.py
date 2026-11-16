@@ -272,7 +272,12 @@ def test_provider_metadata_is_bounded_safe_and_trace_scoped():
         SETTINGS, transport=lambda _: next(replies), sleep=lambda _: None
     )
     client.generate(Role.CODER, [], [], RUN, TRACE)
-    assert client.metadata_for(TRACE) == {"request_id": "req-ok", "attempt_count": 2}
+    assert client.metadata_for(TRACE) == {
+        "request_id": "req-ok",
+        "attempt_count": 2,
+        "usage_unknown": True,
+        "uncertain_prior_attempts": 1,
+    }
     assert client.metadata_for(TRACE.model_copy(update={"session_id": "other"})) == {}
 
 
@@ -284,6 +289,58 @@ def test_single_coder_action_without_main_generation():
     response = client.generate(Role.CODER, [], [ToolName.SUBMIT], RUN, TRACE)
     assert response.action.tool_name == ToolName.SUBMIT
     assert response.main_generation is None
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [TimeoutError("lost response"), urllib.error.URLError("network"), HTTPResponse(503, b"")],
+)
+def test_successful_retry_keeps_unknown_prior_usage(failure):
+    responses = iter([failure, reply(usage={"prompt_tokens": 12, "completion_tokens": 5})])
+
+    def transport(request):
+        response = next(responses)
+        if isinstance(response, Exception):
+            raise response
+        return response
+
+    client = OpenAICompatibleClient(SETTINGS, transport=transport, sleep=lambda _: None)
+    response = client.generate(Role.CODER, [], [], RUN, TRACE)
+    assert response.usage.output_tokens == 5  # Last visible usage is a lower bound only.
+    assert client.metadata_for(TRACE)["usage_unknown"] is True
+    assert client.metadata_for(TRACE)["uncertain_prior_attempts"] == 1
+
+
+def test_usage_metadata_resets_on_trace_reuse_and_failed_preflight(monkeypatch):
+    responses = iter(
+        [TimeoutError("lost"), reply(), reply(usage={"prompt_tokens": 2, "completion_tokens": 1})]
+    )
+
+    def transport(request):
+        response = next(responses)
+        if isinstance(response, Exception):
+            raise response
+        return response
+
+    client = OpenAICompatibleClient(SETTINGS, transport=transport, sleep=lambda _: None)
+    client.generate(Role.CODER, [], [], RUN, TRACE)
+    assert client.metadata_for(TRACE)["usage_unknown"] is True
+    client.generate(Role.CODER, [], [], RUN, TRACE)
+    assert client.metadata_for(TRACE) == {
+        "request_id": None,
+        "attempt_count": 1,
+        "usage_unknown": False,
+        "uncertain_prior_attempts": 0,
+    }
+    monkeypatch.delenv("COPATCH_API_KEY")
+    with pytest.raises(ModelCallError):
+        client.generate(Role.CODER, [], [], RUN, TRACE)
+    assert client.metadata_for(TRACE) == {
+        "request_id": None,
+        "attempt_count": 0,
+        "usage_unknown": True,
+        "uncertain_prior_attempts": 0,
+    }
 
 
 @pytest.mark.parametrize("status", [200, 401, 302])

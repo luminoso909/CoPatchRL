@@ -152,7 +152,14 @@ class OpenAICompatibleClient:
             return dict(self._metadata.get(key, {}))
 
     def _record_metadata(
-        self, trace_ctx: TraceContext, attempts: int, reply: HTTPResponse | None, secret: str
+        self,
+        trace_ctx: TraceContext,
+        attempts: int,
+        reply: HTTPResponse | None,
+        secret: str,
+        *,
+        usage_unknown: bool = True,
+        uncertain_prior_attempts: int = 0,
     ) -> None:
         request_id = None
         if reply is not None:
@@ -178,7 +185,12 @@ class OpenAICompatibleClient:
             )
         key = (trace_ctx.episode_id, trace_ctx.session_id, trace_ctx.main_step)
         with self._metadata_lock:
-            self._metadata[key] = {"request_id": request_id, "attempt_count": attempts}
+            self._metadata[key] = {
+                "request_id": request_id,
+                "attempt_count": attempts,
+                "usage_unknown": usage_unknown,
+                "uncertain_prior_attempts": uncertain_prior_attempts,
+            }
             self._metadata.move_to_end(key)
             while len(self._metadata) > 256:
                 self._metadata.popitem(last=False)
@@ -212,6 +224,8 @@ class OpenAICompatibleClient:
         max_output_tokens: int,
         timeout: float,
     ) -> ModelResponse:
+        # Reusing a host trace never inherits usage certainty or IDs from an older call.
+        self._record_metadata(trace_ctx, 0, None, "")
         check_limits(max_output_tokens, timeout)
         if role not in {Role.MAIN, Role.CODER} and tools:
             raise ModelCallError(ErrorCode.PERMISSION_DENIED, "Role cannot use host tools")
@@ -235,6 +249,7 @@ class OpenAICompatibleClient:
             )
         encoded = json.dumps(body, ensure_ascii=False, allow_nan=False).encode("utf-8")
         last_code = ErrorCode.MODEL_ERROR
+        uncertain_attempts = 0
         for attempt in range(self.settings.max_retries + 1):
             remaining = deadline - self._clock()
             if remaining <= 0:
@@ -246,7 +261,14 @@ class OpenAICompatibleClient:
                 remaining,
             )
             retry_after = None
-            self._record_metadata(trace_ctx, attempt + 1, None, key)
+            reply = None
+            self._record_metadata(
+                trace_ctx,
+                attempt + 1,
+                reply,
+                key,
+                uncertain_prior_attempts=uncertain_attempts,
+            )
             try:
                 reply = self._transport(request)
             except (TimeoutError, socket.timeout):
@@ -260,7 +282,13 @@ class OpenAICompatibleClient:
             except OSError:
                 last_code = ErrorCode.MODEL_ERROR
             else:
-                self._record_metadata(trace_ctx, attempt + 1, reply, key)
+                self._record_metadata(
+                    trace_ctx,
+                    attempt + 1,
+                    reply,
+                    key,
+                    uncertain_prior_attempts=uncertain_attempts,
+                )
                 if self._clock() >= deadline:
                     raise ModelCallError(ErrorCode.TIMEOUT, "Model call deadline exceeded")
                 if 200 <= reply.status < 300:
@@ -269,6 +297,14 @@ class OpenAICompatibleClient:
                         raise ModelCallError(
                             ErrorCode.BUDGET_EXHAUSTED, "Provider exceeded the output token limit"
                         )
+                    self._record_metadata(
+                        trace_ctx,
+                        attempt + 1,
+                        reply,
+                        key,
+                        usage_unknown=uncertain_attempts > 0 or result.usage is None,
+                        uncertain_prior_attempts=uncertain_attempts,
+                    )
                     return result
                 last_code = (
                     ErrorCode.API_RATE_LIMIT if reply.status == 429 else ErrorCode.MODEL_ERROR
@@ -285,6 +321,17 @@ class OpenAICompatibleClient:
                     ),
                     None,
                 )
+            # No failed attempt supplies authoritative usage. It may have reached
+            # generation before its response was lost (including 5xx/network errors).
+            # Even a later success cannot reconstruct that earlier billed usage.
+            uncertain_attempts += 1
+            self._record_metadata(
+                trace_ctx,
+                attempt + 1,
+                reply,
+                key,
+                uncertain_prior_attempts=uncertain_attempts,
+            )
             if attempt == self.settings.max_retries:
                 break
             delay = self.settings.retry_delay * 2**attempt

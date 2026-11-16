@@ -11,11 +11,11 @@ from typing import Any
 
 from copatch_rl.app.config import load_run
 from copatch_rl.app.demo import build_demo
+from copatch_rl.app.identity import validate_run_id
 from copatch_rl.app.service import RunService
 from copatch_rl.app.web import make_server
 from copatch_rl.harness.checkpoints import CheckpointStore
 from copatch_rl.harness.events import storage_lock
-from copatch_rl.harness.state_db import validate_identifier
 from copatch_rl.harness.workflow import EpisodePaused, EpisodeRunner
 
 
@@ -55,7 +55,7 @@ def _check_descriptor(descriptor: dict[str, Any]) -> None:
 
 
 def resume(artifacts: Path, episode_id: str, pause_after_steps: int | None = None) -> dict:
-    validate_identifier(episode_id)
+    validate_run_id(episode_id)
     with storage_lock(artifacts / f".resume-{episode_id}.lock"):
         metadata = CheckpointStore(artifacts / "requests").load(episode_id)
         descriptor, request = metadata["descriptor"], metadata["request"]

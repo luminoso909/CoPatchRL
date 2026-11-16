@@ -6,8 +6,9 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
+from copatch_rl.app.identity import validate_run_id
 from copatch_rl.contracts import Role, RunConfig, TaskSpec
-from copatch_rl.harness.execution import CExecutionBackend
+from copatch_rl.harness.execution import CExecutionBackend, checked_paths
 from copatch_rl.harness.workflow import Runtime
 from copatch_rl.models import HTTPConfig, LocalConfig, LocalModelClient, OpenAICompatibleClient
 
@@ -39,6 +40,7 @@ def load_run(
     resume: bool = False,
 ) -> tuple[Runtime, TaskSpec, RunConfig]:
     """Construct adapters without downloading weights or executing candidate source."""
+    validate_run_id(run_id)
     task = TaskSpec.model_validate(json.loads(Path(task_path).read_text(encoding="utf-8")))
     config_path = Path(config_path).resolve()
     with config_path.open("rb") as stream:
@@ -48,7 +50,8 @@ def load_run(
     base = config_path.parent
     run = dict(settings["run"])
     workflow = run.pop("workflow", "dynamic")
-    artifacts = artifacts_override or _path(run.pop("artifacts", "artifacts"), base)
+    configured_artifacts = _path(run.pop("artifacts", "artifacts"), base)
+    artifacts = configured_artifacts if artifacts_override is None else artifacts_override
     context_chars, file_bytes = run.pop("context_chars", 24000), run.pop("file_bytes", 128000)
     config = RunConfig.model_validate(run)
     main = _local(settings["main"], base, "main")
@@ -84,7 +87,10 @@ def load_run(
         initial = _path(execution.pop("initial_root"), base)
         readable = execution.pop("readable_files", list(task.allowed_files))
         image = execution.pop("image")
-        new_files = execution.pop("new_files", [])
+        new_files = checked_paths(execution.pop("new_files", []))
+        if not new_files <= set(task.allowed_files):
+            raise ValueError("new files must be authorized by the task")
+        readable = checked_paths(readable) | new_files
         limits = Limits(**execution.pop("limits", {}))
         if execution:
             raise ValueError("unknown execution configuration field")
@@ -93,8 +99,8 @@ def load_run(
             workspace_id=run_id,
             root=root,
             initial_root=initial,
-            readable_files=readable,
-            allowed_files=task.allowed_files,
+            readable_files=readable - new_files,
+            allowed_files=set(task.allowed_files) - new_files,
             suite_id=task.public_suite_id,
             suites={suite.suite_id: suite},
             image=image,
@@ -114,6 +120,6 @@ def load_run(
         context_chars=context_chars,
         file_bytes=file_bytes,
         prices=prices,
-        readable_files=tuple(readable),
+        readable_files=tuple(sorted(readable)),
     )
     return runtime, task, config

@@ -32,8 +32,11 @@ el("scope").textContent=configured?"运行宿主预先登记的任务和配置�
 "手写合成演示；模型和测试结果均为 Mock，候选代码不会在宿主执行。";
 el("selection").hidden=configured;
 function current(){const raw=sessionStorage.getItem(key);return raw?JSON.parse(raw):null;}
-function fresh(){clearTimeout(timer);sessionStorage.removeItem(key);
-el("status").textContent="新任务尚未运行";}
+function selection(run){for(const name of ["path","workflow"]){
+el(name).disabled=!!run;if(run?.request[name])el(name).value=run.request[name];}}
+function fresh(){clearTimeout(timer);sessionStorage.removeItem(key);selection(null);
+el("status").textContent="新任务尚未运行";
+for(const name of ["result","sources","events"])el(name).textContent="";}
 async function poll(){const run=current();if(!run)return;
 const r=await fetch("/api/runs/"+encodeURIComponent(run.id));
 if(r.status===404){el("status").textContent="请求尚未提交；点击运行继续";return;}
@@ -47,12 +50,12 @@ el("fresh").onclick=fresh;
 el("start").onclick=async()=>{try{clearTimeout(timer);let run=current();
 if(!run){run={id:crypto.randomUUID(),request:configured?{}:
 {path:el("path").value,workflow:el("workflow").value}};
-sessionStorage.setItem(key,JSON.stringify(run));}
+sessionStorage.setItem(key,JSON.stringify(run));}selection(run);
 const r=await fetch("/api/runs",{method:"POST",
 headers:{"Content-Type":"application/json","X-CSRF-Token":token},
 body:JSON.stringify({request_id:run.id,request:run.request})});
 if(!r.ok)throw Error("启动失败");await poll();}catch(e){showError();}};
-if(current())poll().catch(showError);
+selection(current());if(current())poll().catch(showError);
 </script></html>"""
 
 

@@ -9,6 +9,7 @@ from threading import BoundedSemaphore
 from typing import Any
 
 from copatch_rl.app.demo import build_demo
+from copatch_rl.app.identity import validate_run_id
 from copatch_rl.contracts import RunConfig, TaskSpec
 from copatch_rl.harness.checkpoints import CheckpointStore
 from copatch_rl.harness.events import EventStore
@@ -40,7 +41,7 @@ class RunService:
     def submit(
         self, request_id: str, request: dict[str, Any], *, background: bool = True
     ) -> dict[str, Any]:
-        validate_identifier(request_id)
+        validate_run_id(request_id)
         normalized = self._validate_request(request)
         fingerprint = hashlib.sha256(
             canonical_json({"descriptor": self.descriptor, "request": normalized})

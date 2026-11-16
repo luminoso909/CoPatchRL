@@ -147,3 +147,25 @@ def test_request_cannot_supply_files_or_model_configuration(tmp_path: Path) -> N
         assert service.db.get_run("bad") is None
     finally:
         service.close()
+
+
+@pytest.mark.parametrize("run_id", ["a" * 97, "dotted.id", "_leading", "../escape"])
+def test_invalid_run_id_is_rejected_before_claim_or_factory(tmp_path: Path, run_id: str) -> None:
+    calls = []
+    service = RunService(tmp_path, factory=lambda *args: calls.append(args))
+    try:
+        with pytest.raises(ValueError, match="run ID"):
+            service.submit(run_id, {}, background=False)
+        assert calls == []
+        assert EventStore(tmp_path).list_episode_ids() == []
+    finally:
+        service.close()
+
+
+def test_longest_run_id_leaves_room_for_session_suffixes(tmp_path: Path) -> None:
+    service = RunService(tmp_path)
+    try:
+        result = service.submit("a" * 96, {"path": "repair"}, background=False)
+        assert result["result"]["ended_by"] == "SUBMITTED"
+    finally:
+        service.close()

@@ -65,7 +65,7 @@ def test_standard_config_constructs_real_adapters_without_loading_models(
     assert runtime.main_client.settings.model_path == tmp_path / "models/main"
     assert runtime.backend.task_id == task.task_id
     assert runtime.backend.read_file("README.txt") == "public read-only context"
-    assert runtime.readable_files == ("solution.py", "README.txt")
+    assert set(runtime.readable_files) == {"solution.py", "README.txt"}
     assert runtime.sub_clients[Role.CODER] is runtime.sub_clients[Role.REVIEWER]
     sub = runtime.sub_clients[Role.CODER]
     if mode == "local":
@@ -85,6 +85,45 @@ def test_configured_resume_uses_fresh_physical_workspace_with_same_identity(tmp_
     assert first.backend.workspace_id == second.backend.workspace_id == "same"
     second.backend.restore_state(first.backend.export_state())
     assert second.backend.code_hash() == first.backend.code_hash()
+
+
+def test_artifacts_override_consumes_configured_artifacts(tmp_path: Path) -> None:
+    pytest.importorskip("copatch_rl.execution.fixtures", reason="requires the C integration tree")
+    task_path, config_path = _inputs(tmp_path)
+    runtime, _, _ = load_run(task_path, config_path, "override", tmp_path / "override")
+    assert runtime.artifacts == tmp_path / "override"
+
+
+def test_authorized_new_files_are_created_with_exact_patch(tmp_path: Path) -> None:
+    pytest.importorskip("copatch_rl.execution.fixtures", reason="requires the C integration tree")
+    task_path, config_path = _inputs(tmp_path)
+    task = json.loads(task_path.read_text())
+    task["allowed_files"].append("helper.py")
+    task_path.write_text(json.dumps(task))
+    text = config_path.read_text().replace(
+        "[execution]\n", '[execution]\nnew_files = ["helper.py"]\n'
+    )
+    config_path.write_text(text)
+    runtime, _, _ = load_run(task_path, config_path, "addition")
+    assert "helper.py" in runtime.readable_files
+    previous = runtime.backend.code_hash()
+    patch = "--- /dev/null\n+++ b/helper.py\n@@ -0,0 +1 @@\n+VALUE = 1\n"
+    assert runtime.backend.apply_patch("helper.py", patch, previous) != previous
+    assert runtime.backend.read_file("helper.py") == "VALUE = 1\n"
+    resumed, _, _ = load_run(task_path, config_path, "addition", resume=True)
+    resumed.backend.restore_state(runtime.backend.export_state())
+    assert resumed.backend.read_file("helper.py") == "VALUE = 1\n"
+
+
+def test_new_file_requires_task_authorization(tmp_path: Path) -> None:
+    pytest.importorskip("copatch_rl.execution.fixtures", reason="requires the C integration tree")
+    task_path, config_path = _inputs(tmp_path)
+    config_path.write_text(
+        config_path.read_text().replace("[execution]\n", '[execution]\nnew_files = ["bad.py"]\n')
+    )
+    with pytest.raises(ValueError, match="authorized"):
+        load_run(task_path, config_path, "unauthorized")
+    assert not (tmp_path / "workspaces" / "unauthorized").exists()
 
 
 def test_registered_configuration_change_fails_before_factory_or_provider(tmp_path: Path) -> None:

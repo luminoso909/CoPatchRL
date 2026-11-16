@@ -45,7 +45,12 @@ class EpisodeNotSubmitted(EvaluationBoundaryError):
 
 
 class EvaluationAdapter:
-    """Callable accepted by C Runner, with explicit host records for unsupported outcomes."""
+    """C Runner callable enforcing frozen mode, budget, allowlist and initial source.
+
+    The host factory must additionally bind the condition's workflow, model/prompt
+    revisions and implementation hashes to its Runtime; those assets are not exposed
+    by the unchanged public RunConfig contract and cannot be inferred here.
+    """
 
     def __init__(
         self,
@@ -79,13 +84,36 @@ class EvaluationAdapter:
         try:
             task = self._task(entry)
             config = self._config(condition, seed)
-            if task.task_id != entry.task_id or config.seed != seed:
-                raise ValueError("Evaluation resolver identity mismatch")
+        except Exception as exc:
+            # No raw exception text, private task fields, or candidate output in failure logs.
+            failure = HostFailure(entry.task_id, group, seed, "HARNESS_OR_RESOLVER_ERROR")
+            try:
+                self._fail(failure)
+            except EvaluationBoundaryError as boundary:
+                raise boundary from exc
+        if not isinstance(task, TaskSpec) or not isinstance(config, RunConfig):
+            self._fail(HostFailure(entry.task_id, group, seed, "RESOLVER_CONTRACT_MISMATCH"))
+        if task.task_id != entry.task_id or config.seed != seed:
+            self._fail(HostFailure(entry.task_id, group, seed, "RESOLVER_IDENTITY_MISMATCH"))
+        try:
+            mode, budget, allowed = condition.mode, condition.budget, tuple(entry.allowed_files)
+        except (AttributeError, TypeError) as exc:
+            failure = HostFailure(entry.task_id, group, seed, "FROZEN_CONDITION_FIELDS_MISSING")
+            try:
+                self._fail(failure)
+            except EvaluationBoundaryError as boundary:
+                raise boundary from exc
+        if mode not in {"Local", "Hybrid"} or config.mode != mode.lower():
+            self._fail(HostFailure(entry.task_id, group, seed, "FROZEN_MODE_MISMATCH"))
+        if task.budget != budget:
+            self._fail(HostFailure(entry.task_id, group, seed, "FROZEN_BUDGET_MISMATCH"))
+        if task.allowed_files != allowed:
+            self._fail(HostFailure(entry.task_id, group, seed, "FROZEN_ALLOWED_FILES_MISMATCH"))
+        try:
             episode = self.run_episode(task, config)
             if not isinstance(episode, EpisodeRecord):
                 raise TypeError("Harness must return EpisodeRecord")
         except Exception as exc:
-            # No raw exception text, private task fields, or candidate output in failure logs.
             failure = HostFailure(entry.task_id, group, seed, "HARNESS_OR_RESOLVER_ERROR")
             try:
                 self._fail(failure)

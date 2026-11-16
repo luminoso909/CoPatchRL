@@ -1,0 +1,104 @@
+Stage 1 / B - verification record
+Date: 2026-11-16 (Asia/Shanghai)
+This is a summary of commands actually executed, not a benchmark score or an RL result.
+
+IDENTITY
+Base: 55de86356e010dd2db374b7093d83f68ec788804
+B tested implementation: 1a7367b7c66c24f38f7d3ec3093445b170c36456
+Later documentation-only commit: git log -1 --format=%H -- docs/handoffs/stage1_b.md
+C reference: c36a16ca93f58d7a4d4211b708a1c86e8e4fa73a (PR #2)
+Final C+B local integration: d9b27bf2de2d52952dabb432200d30b7a905d910
+Integration tree contains every B implementation commit as an equivalent cherry-pick;
+git cherry reported no missing B changes. C files are not part of this B PR.
+
+ENVIRONMENT
+Host: macOS arm64; Python 3.11.15
+Base dependencies: existing uv.lock, installed with uv sync --locked
+Optional ML tests, installed only in integration test virtual environment:
+  torch==2.8.0 transformers==4.57.1 peft==0.17.1
+Docker engine: 29.6.1
+Existing Python Docker image, immutable local ID:
+  sha256:57cd7c3a7a273101a6485ba99423ee568157882804b1124b4dd04266317710de
+The existing container image runs Python 3.12; host tests run Python 3.11.
+No formal model weights, datasets or task images downloaded.
+No paid remote model requests or formal training runs performed.
+
+1. FINAL B-ONLY TREE
+Command: uv run ruff check src tests
+Exit: 0; All checks passed!
+Command: uv run ruff format --check src tests
+Exit: 0; 46 files already formatted
+Command: uv run pytest -q -ra
+Exit: 0; 220 passed, 13 skipped in 15.10s
+Skip audit:
+  2 C-dependent module collection skips (execution/evaluation)
+  6 C-dependent application configuration cases
+  1 optional local ML module collection skip
+  4 real Docker opt-in cases
+These counts mix module collection and individual-case skips; they are not 13 failures.
+
+2. FINAL C+B TREE INCLUDING OPTIONAL ML
+Setup command:
+  uv pip install --python .venv/bin/python torch==2.8.0 transformers==4.57.1 peft==0.17.1
+Exit: 0
+Command: .venv/bin/python -m pytest -q -ra
+Exit: 0; 515 passed, 46 skipped, 2 warnings in 21.71s
+Skip audit: 42 C Docker opt-in cases + 4 B Docker opt-in cases. No ML skips.
+Warnings: PEFT configuration warnings for the hand-constructed tiny test model.
+Command: uv run ruff check src tests
+Exit: 0; All checks passed!
+Command: uv run ruff format --check src tests
+Exit: 0; 76 files already formatted
+ML tests include real random-model forward/probability alignment, temperature/top-p,
+greedy provenance, role state isolation, freezing, local save/reload and LoRA-only SGD.
+
+3. REAL C+B DOCKER INTEGRATION (OPT-IN)
+Tested at local integration fa55e4a. Execution bridge and Docker tests unchanged
+through final d9b27bf; subsequent changes cover app/HTTP and repository mock validation.
+Command:
+  COPATCH_B_DOCKER_TESTS=1 \
+  COPATCH_B_DOCKER_IMAGE=sha256:57cd7c3a7a273101a6485ba99423ee568157882804b1124b4dd04266317710de \
+    uv run pytest -q tests/test_harness_execution_docker.py
+Exit: 0; 4 passed in 8.01s; no skips
+Coverage:
+  - actual function failure, patch, public pass, checkpoint, submit, independent grade
+  - dynamic orchestration with synthetic model responses and actual C+Docker execution
+  - pause, reconstruct backend, resume, snapshot registration and C event validation
+  - long-running candidate cancellation using the shared remaining public-test deadline
+No test containers remained after completion.
+C's other 42 Docker opt-in tests were not rerun in this B validation session.
+
+4. CLI AND WEB
+Executed:
+  uv run python -m copatch_rl.app demo --path repair \
+    --artifacts artifacts/review-demo --run-id review-repair
+Exit: 0; ended_by=SUBMITTED; final source counts values strictly greater than zero.
+Executed:
+  uv run python -m copatch_rl.app serve --artifacts artifacts/browser-review --port 8765
+Browser selected repair, ran one episode, then refreshed. Same request ID remained
+completed/SUBMITTED; source and event replay remained available. Server stopped
+after review. Automated tests cover repeated POST, concurrent submit, refresh GET,
+pause/resume request reconciliation, active-run/resume locking and configuration load.
+Browser smoke used the initial app implementation; later app fixes were verified by
+the final complete automated suites above.
+
+5. QUALITY AND OWNERSHIP
+Command: git diff --check
+Exit: 0
+All changed implementation and test files are B-owned. No contracts.py, root
+pyproject.toml/uv.lock, A training files or C implementation files were changed.
+Documentation is docs/demo.md and docs/handoffs/stage1_b*.
+Runtime SQLite, checkpoints, private traces, secrets and model assets are not tracked.
+
+BOUNDARIES
+- Synthetic models and random ML tensors validate code, not model task quality.
+- C repository public/private grading remains diagnostic_only; no trusted repository
+  scoring success was claimed. Actual C repository objects are tested with a mock
+  process boundary for public view, readonly permissions, patching and resume.
+- C Outcome currently cannot represent no submission or unknown cost. B records
+  HostFailure and raises an explicit integration error; C must retain these cases in
+  the evaluation denominator before formal evaluation.
+- HTTP response headers/body and TLS are interrupted after socket creation. OS DNS
+  and initial TCP connection have their underlying platform timeout limitations.
+- Local forward deadlines are checked at forward boundaries; C Docker setup/cleanup
+  commands retain C's internal timeouts. These are listed in the handoff for A/C.

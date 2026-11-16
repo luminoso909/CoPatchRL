@@ -252,3 +252,184 @@ def test_c_new_target_symlink_is_not_treated_as_empty(tmp_path):
     with pytest.raises(BackendError) as error:
         backend.read_file("added.py")
     assert error.value.code == ErrorCode.PERMISSION_DENIED
+
+
+def test_repository_runtime_public_view_readonly_patch_resume_and_diagnostic_feedback(tmp_path):
+    import json
+
+    from copatch_rl.contracts import (
+        Action,
+        Budget,
+        ModelResponse,
+        Role,
+        RunConfig,
+        TaskSpec,
+        TokenUsage,
+    )
+
+    workflow = pytest.importorskip("copatch_rl.harness.workflow")
+    fake = pytest.importorskip("copatch_rl.models.fake")
+    repository = pytest.importorskip("copatch_rl.execution.repository_tests")
+    initial = tmp_path / "repo-initial"
+    initial.mkdir()
+    (initial / "module.py").write_text("def answer():\n    return 1\n")
+    (initial / "helper.py").write_text("PUBLIC_EXPECTED = 2\n")
+    (initial / "private_score.py").write_text("HOST_PRIVATE_MARKER = 'secret'\n")
+    tests = (
+        (
+            "public_tests/test_module.py",
+            b"from module import answer\ndef test_answer(): assert answer() == 2\n",
+        ),
+    )
+    node = "public_tests/test_module.py::test_answer"
+    image = "sha256:" + "1" * 64
+    suite = repository.RepositorySuite(
+        "repo-public", "repo-task", tests, workspace_module._hash(tests), (node,), image
+    )
+    process_inputs = []
+
+    def process(snapshot, entrypoint, image_id, limits):
+        process_inputs.append(dict(snapshot.files))
+        assert b"return 2" in dict(snapshot.files)["module.py"]
+        payload = {
+            "collected": [node],
+            "collection_errors": 0,
+            "exit_code": 0,
+            "reports": [[node, phase, "passed", False] for phase in ("setup", "call", "teardown")],
+        }
+        return sandbox_module.ExecutionResult(
+            "EXITED",
+            0,
+            json.dumps(payload).encode(),
+            False,
+            snapshot.code_hash,
+            image_id,
+            "fixture",
+        )
+
+    def build_backend(*, resume=False):
+        return CExecutionBackend.create(
+            task_id="repo-task",
+            workspace_id="repo-workspace",
+            root=tmp_path / "repo-runs",
+            initial_root=initial,
+            readable_files=("module.py", "helper.py"),
+            allowed_files=("module.py",),
+            suite_id="repo-public",
+            suites={"repo-public": suite},
+            image=image,
+            runner=process,
+            synthetic=True,
+            resume=resume,
+        )
+
+    patch = (
+        "--- a/module.py\n+++ b/module.py\n@@ -1,2 +1,2 @@\n"
+        " def answer():\n-    return 1\n+    return 2\n"
+    )
+    actions = [
+        ("read_file", {"path": "helper.py"}),
+        ("apply_patch", {"path": "helper.py", "patch": patch}),
+        ("call_coder", {"instruction": "Use public helper value 2", "files": ["module.py"]}),
+        ("apply_patch", {"path": "module.py", "patch": patch}),
+        ("run_public_tests", {"test_suite_id": "repo-public"}),
+        ("submit", {"reason": "Must not execute after diagnostic INFRA_ERROR"}),
+    ]
+
+    def response(*, action=None, text=""):
+        return ModelResponse(
+            requested_model="repo-script",
+            returned_model="repo-script",
+            model_revision="fixture-v1",
+            action=action,
+            text=text,
+            stop_reason="synthetic",
+            elapsed_ms=0,
+            usage=TokenUsage(input_tokens=1, output_tokens=1),
+        )
+
+    def clients(start=0):
+        main = fake.FakeClient(
+            {
+                Role.MAIN: [
+                    response(action=Action(tool_name=tool, arguments=args, main_step=i))
+                    for i, (tool, args) in enumerate(actions)
+                    if i >= start
+                ]
+            }
+        )
+        sub = fake.FakeClient(
+            {Role.CODER: [response(text=json.dumps({"path": "module.py", "patch": patch}))]}
+        )
+        return main, {role: sub for role in (Role.PLANNER, Role.CODER, Role.REVIEWER)}
+
+    task = TaskSpec(
+        task_id="repo-task",
+        description="Repair answer using the public helper module",
+        entrypoint="module.py",
+        allowed_files=("module.py",),
+        public_suite_id="repo-public",
+        budget=Budget(
+            max_main_steps=8,
+            max_sub_calls=2,
+            max_public_tests=1,
+            max_code_revisions=2,
+            max_generated_tokens=100,
+            wall_time_seconds=60,
+        ),
+        split="smoke",
+        task_family="repository-fixture",
+        difficulty="small",
+        kind="repo",
+        source_revision="handwritten-repo-v1",
+        initial_snapshot="/host/private-origin",
+        private_suite_id="private-repository-score",
+    )
+    main, subs = clients()
+    backend = build_backend()
+    runtime = workflow.Runtime(
+        main, subs, backend, tmp_path / "repo-artifacts", readable_files=("module.py", "helper.py")
+    )
+    first_runner = workflow.EpisodeRunner(runtime)
+    with pytest.raises(workflow.EpisodePaused):
+        first_runner.run_episode(
+            task,
+            RunConfig(mode="local", policy_version="fixture-policy", seed=7),
+            episode_id="repo-episode",
+            pause_after_steps=4,
+        )
+    before_resume_hash = backend.code_hash()
+    resumed_backend = build_backend(resume=True)
+    resumed_main, resumed_subs = clients(start=4)
+    resumed = workflow.EpisodeRunner(
+        workflow.Runtime(
+            resumed_main,
+            resumed_subs,
+            resumed_backend,
+            tmp_path / "repo-artifacts",
+            readable_files=("module.py", "helper.py"),
+        )
+    )
+    record = resumed.resume_episode("repo-episode")
+    assert resumed_backend.code_hash() == before_resume_hash
+    assert resumed_backend.read_file("helper.py") == "PUBLIC_EXPECTED = 2\n"
+    assert resumed_backend.read_file("module.py") == "def answer():\n    return 2\n"
+    assert record.ended_by == ErrorCode.INFRA_ERROR
+    assert record.final_snapshot_id is None
+    assert record.grade is None
+    assert len(resumed_main.requests) == 1
+    observations = [
+        e["observation"] for e in resumed.events.read("repo-episode") if e["kind"] == "observation"
+    ]
+    assert observations[0]["data"]["content"] == "PUBLIC_EXPECTED = 2\n"
+    assert observations[1]["error_code"] == "PERMISSION_DENIED"
+    assert observations[-1]["status"] == "error"
+    assert observations[-1]["error_code"] == "INFRA_ERROR"
+    assert observations[-1]["data"]["diagnostic_only"] is True
+    assert observations[-1]["data"]["passed"] == 1
+    assert observations[-1]["code_hash"] == before_resume_hash
+    assert process_inputs and "private_score.py" not in process_inputs[0]
+    requests = repr([*main.requests, *subs[Role.CODER].requests, *resumed_main.requests])
+    assert "PUBLIC_EXPECTED" in requests
+    for hidden in ("/host/private-origin", "private-repository-score", "HOST_PRIVATE_MARKER"):
+        assert hidden not in requests

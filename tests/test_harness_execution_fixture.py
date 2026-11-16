@@ -112,3 +112,9 @@ def test_readonly_source_cannot_be_changed_even_with_recomputed_hash():
     with pytest.raises(BackendError):
         fixture.restore_state(state)
     assert fixture.read_file("tests.py") == "read only\n"
+
+
+def test_zero_deadline_preserves_fixture_test_schedule():
+    fixture = backend()
+    assert fixture.run_public_tests_limited("public", 0).status == "TIMEOUT"
+    assert fixture.run_public_tests_limited("public", 1).status == "TEST_FAILED"

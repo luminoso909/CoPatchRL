@@ -165,3 +165,59 @@ def test_c_new_process_resume_reuses_logical_id_and_restores_checkpoint(tmp_path
     assert second.workspace_id == first.workspace_id
     assert second.code_hash() == first.code_hash()
     assert second.run_public_tests("public").status == "SUCCESS"
+
+
+def test_c_public_deadline_is_shared_across_cases_without_mutating_executor(tmp_path, monkeypatch):
+    import copatch_rl.harness.execution as bridge
+
+    backend, _, _ = make_backend(tmp_path)
+    clock = [0.0]
+    monkeypatch.setattr(bridge, "monotonic", lambda: clock[0])
+    calls = []
+
+    def runner(snapshot, entrypoint, image, limits, *, cancel=None):
+        calls.append((limits.seconds, cancel))
+        clock[0] += 2
+        return sandbox_module.ExecutionResult(
+            "EXITED", 0, b"1", False, snapshot.code_hash, image, "fixture-platform"
+        )
+
+    suite = public_module.PublicSuite(
+        "public",
+        "task",
+        "solution.py",
+        "f",
+        tuple(public_module.PublicCase(str(i), "[]", "1") for i in range(3)),
+    )
+    executor = public_module.Executor(
+        {"w": public_module.Binding("task", "public", backend._workspace)},
+        {"public": suite},
+        "fixture-image",
+        sandbox_module.Limits(seconds=20),
+        runner=runner,
+    )
+    backend._executor = executor
+    result = backend.run_public_tests_limited("public", 3.0)
+    assert result.status == "TIMEOUT"
+    assert result.code_hash == backend.code_hash()
+    assert [seconds for seconds, _ in calls] == [3.0, 1.0]
+    assert all(cancel is not None for _, cancel in calls)
+    assert result.data["passed"] == 1
+    assert executor._runner is runner
+    assert executor._limits.seconds == 20
+    assert backend._executor is executor
+
+
+def test_c_zero_deadline_does_not_invoke_runner(tmp_path):
+    backend, calls, _ = make_backend(tmp_path)
+    feedback = backend.run_public_tests_limited("public", 0)
+    assert feedback.status == "TIMEOUT"
+    assert calls == []
+    assert feedback.code_hash == backend.code_hash()
+
+
+@pytest.mark.parametrize("timeout", [-1, float("inf"), float("nan"), True])
+def test_c_invalid_deadline_rejected(tmp_path, timeout):
+    backend, _, _ = make_backend(tmp_path)
+    with pytest.raises(ValueError):
+        backend.run_public_tests_limited("public", timeout)

@@ -217,3 +217,23 @@ def test_runtime_c_real_docker_dynamic_delegation_and_independent_grading(tmp_pa
     requests = [request for client in all_clients for request in client.requests]
     assert "private-hidden-positive" not in repr(requests)
     assert "host-only-initial" not in repr(requests)
+
+
+def test_real_docker_public_deadline_cancels_slow_candidate(tmp_path):
+    from time import monotonic
+
+    backend, _ = setup_c(tmp_path)
+    sleeping_patch = (
+        "--- a/solution.py\n+++ b/solution.py\n@@ -1,2 +1,3 @@\n"
+        " def count_positive(values):\n"
+        "+    __import__('time').sleep(10)\n"
+        "     return sum(1 for value in values if value >= 0)\n"
+    )
+    backend.apply_patch("solution.py", sleeping_patch, backend.code_hash())
+    expected_hash = backend.code_hash()
+    started = monotonic()
+    feedback = backend.run_public_tests_limited("public", 1.0)
+    elapsed = monotonic() - started
+    assert feedback.status == "TIMEOUT"
+    assert feedback.code_hash == expected_hash
+    assert elapsed < 8, "deadline must cancel the ten-second candidate, not just relabel completion"

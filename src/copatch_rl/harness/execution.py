@@ -9,10 +9,14 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
+import inspect
+import math
 import re
+import threading
 from collections.abc import Callable, Iterable, Mapping, MutableMapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
+from time import monotonic
 from typing import Any, Protocol
 from uuid import uuid4
 
@@ -43,6 +47,7 @@ class ExecutionBackend(Protocol):
     def read_file(self, path: str) -> str: ...
     def apply_patch(self, path: str, patch: str, base_hash: str) -> str: ...
     def run_public_tests(self, suite_id: str) -> PublicFeedback: ...
+    def run_public_tests_limited(self, suite_id: str, timeout: float) -> PublicFeedback: ...
     def submit(self, snapshot_id: str) -> str: ...
     def export_state(self) -> dict[str, Any]: ...
     def restore_state(self, state: Mapping[str, Any]) -> None: ...
@@ -275,8 +280,73 @@ class CExecutionBackend:
             raise BackendError(ErrorCode.INFRA_ERROR, "Workspace update failed") from exc
 
     def run_public_tests(self, suite_id: str) -> PublicFeedback:
+        return self._public_feedback(self._executor, suite_id)
+
+    def run_public_tests_limited(self, suite_id: str, timeout: float) -> PublicFeedback:
+        """One wall-clock deadline across all cases, without mutating C's shared executor.
+
+        C's execution loop accepts cancellation; its Docker CLI setup calls still
+        have their own fixed subprocess timeout. A stalled setup is an upstream
+        boundary: the elapsed deadline is reported when C returns, never as success.
+        """
+        from copatch_rl.execution.public_tests import Executor
+        from copatch_rl.execution.sandbox import ExecutionResult
+
+        if type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout < 0:
+            raise ValueError("Public-test timeout must be finite and nonnegative")
+        deadline = monotonic() + timeout
+        original = self._executor
+        if not isinstance(original, Executor):
+            raise BackendError(ErrorCode.INFRA_ERROR, "Unsupported bounded public executor")
+        original_runner = original._runner
+        parameters = inspect.signature(original_runner).parameters.values()
+        accepts_cancel = any(
+            parameter.name == "cancel" or parameter.kind == inspect.Parameter.VAR_KEYWORD
+            for parameter in parameters
+        )
+
+        def limited_runner(snapshot: Any, entrypoint: str, image: str, limits: Any) -> Any:
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                return ExecutionResult(
+                    "TIMEOUT", None, b"", False, snapshot.code_hash, image, "unavailable"
+                )
+            bounded = replace(limits, seconds=min(limits.seconds, remaining))
+            cancel = threading.Event()
+            timer = threading.Timer(remaining, cancel.set)
+            timer.daemon = True
+            timer.start()
+            try:
+                kwargs = {"cancel": cancel} if accepts_cancel else {}
+                result = original_runner(snapshot, entrypoint, image, bounded, **kwargs)
+            finally:
+                timer.cancel()
+            if monotonic() >= deadline:
+                return replace(result, status="TIMEOUT")
+            return result
+
+        # C PR #2 exposes these constructor inputs internally. Keep this dependency
+        # here until A approves a public executor factory; never change its fields.
+        bounded_executor = Executor(
+            original._bindings,
+            original._suites,
+            original._image,
+            original._limits,
+            runner=limited_runner,
+        )
+        feedback = self._public_feedback(bounded_executor, suite_id)
+        if monotonic() >= deadline and feedback.status not in {"PERMISSION_DENIED", "INFRA_ERROR"}:
+            return PublicFeedback(
+                "TIMEOUT",
+                feedback.code_hash,
+                "Public-test wall-clock deadline exhausted",
+                {**feedback.data, "deadline_exceeded": True},
+            )
+        return feedback
+
+    def _public_feedback(self, executor: Any, suite_id: str) -> PublicFeedback:
         try:
-            result = self._executor.run_public_tests(self.workspace_id, suite_id)
+            result = executor.run_public_tests(self.workspace_id, suite_id)
         except (OSError, ValueError, RuntimeError) as exc:
             raise BackendError(ErrorCode.INFRA_ERROR, "Public executor is unavailable") from exc
         return PublicFeedback(

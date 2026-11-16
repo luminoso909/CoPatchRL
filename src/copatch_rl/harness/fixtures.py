@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict
 from typing import Any
@@ -122,6 +123,18 @@ class FixtureBackend:
             result.get("summary", "Synthetic fixture: " + result["status"]),
             {**result.get("data", {}), "synthetic": True},
         )
+
+    def run_public_tests_limited(self, suite_id: str, timeout: float) -> PublicFeedback:
+        if type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout < 0:
+            raise ValueError("Public-test timeout must be finite and nonnegative")
+        if timeout == 0:
+            return PublicFeedback(
+                "TIMEOUT",
+                self.code_hash(),
+                "Public-test wall-clock deadline exhausted",
+                {"synthetic": True, "deadline_exceeded": True},
+            )
+        return self.run_public_tests(suite_id)
 
     def submit(self, snapshot_id: str) -> str:
         checked_identifier(snapshot_id)

@@ -178,6 +178,7 @@ class CExecutionBackend:
         runner: Callable[..., Any] | None = None,
         new_files: Iterable[str] = (),
         synthetic: bool = False,
+        resume: bool = False,
     ) -> CExecutionBackend:
         from copatch_rl.execution.public_tests import Binding, Executor
         from copatch_rl.execution.sandbox import Limits
@@ -200,7 +201,8 @@ class CExecutionBackend:
                 {workspace_id: Binding(task_id, suite_id, workspace)}, suites, image, **options
             )
 
-        workspace = Workspace(root, workspace_id, initial_root, readable, writable)
+        physical_id = "resume-" + uuid4().hex if resume else workspace_id
+        workspace = Workspace(root, physical_id, initial_root, readable, writable)
         initial_hash = workspace.source_hash()
         workspace.allow_new_files(additions)
 

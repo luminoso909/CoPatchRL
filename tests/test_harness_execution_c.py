@@ -19,7 +19,7 @@ PATCH = (
 )
 
 
-def make_backend(tmp_path, *, workspace_id="w", store=None):
+def make_backend(tmp_path, *, workspace_id="w", store=None, resume=False):
     initial = tmp_path / "initial"
     initial.mkdir(exist_ok=True)
     (initial / "solution.py").write_text(INITIAL)
@@ -51,6 +51,7 @@ def make_backend(tmp_path, *, workspace_id="w", store=None):
         snapshot_store=store,
         runner=runner,
         synthetic=True,
+        resume=resume,
     )
     return backend, calls, runner
 
@@ -153,3 +154,14 @@ def test_c_symlink_change_never_returns_host_content(tmp_path):
     assert "private content" not in str(error.value)
     with pytest.raises(BackendError):
         backend.code_hash()
+
+
+def test_c_new_process_resume_reuses_logical_id_and_restores_checkpoint(tmp_path):
+    first, _, _ = make_backend(tmp_path)
+    first.apply_patch("solution.py", PATCH, first.code_hash())
+    state = first.export_state()
+    second, _, _ = make_backend(tmp_path, resume=True)
+    second.restore_state(state)
+    assert second.workspace_id == first.workspace_id
+    assert second.code_hash() == first.code_hash()
+    assert second.run_public_tests("public").status == "SUCCESS"

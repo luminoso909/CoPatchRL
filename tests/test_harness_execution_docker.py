@@ -1,7 +1,7 @@
 """Opt-in C+B integration using a pre-existing development image only.
 
 COPATCH_B_DOCKER_TESTS=1 COPATCH_B_DOCKER_IMAGE=<local immutable image ID>
-No pull is performed. Models remain scripted; candidate execution and grading are real Docker.
+No pull is performed. Most tests use scripted models; the GRPO test samples a tiny random model.
 """
 
 import json
@@ -237,3 +237,168 @@ def test_real_docker_public_deadline_cancels_slow_candidate(tmp_path):
     assert feedback.status == "TIMEOUT"
     assert feedback.code_hash == expected_hash
     assert elapsed < 8, "deadline must cancel the ten-second candidate, not just relabel completion"
+
+
+def test_a_grpo_uses_b_sampling_and_c_independent_function_grade(tmp_path):
+    """Exercise the three PRs with a tiny random model and a hand-written Python task."""
+    torch = pytest.importorskip("torch")
+    transformers = pytest.importorskip("transformers")
+    pytest.importorskip("peft")
+    training = pytest.importorskip("copatch_rl.training.grpo_adapter")
+    pytest.importorskip("copatch_rl.execution.grader")
+    from copatch_rl.execution.grader import Case, Grader, Task
+    from copatch_rl.execution.public_tests import PublicCase, PublicSuite
+    from copatch_rl.execution.sandbox import Limits
+    from copatch_rl.training.config import GRPOSettings
+    from copatch_rl.training.model_setup import attach_main_lora, trainable_main_parameters
+    from copatch_rl.training.rollout import TrainingAdapter
+
+    from copatch_rl.harness.workflow import EpisodeRunner, Runtime
+    from copatch_rl.models.local_qwen import LocalConfig, LocalModelClient
+
+    class FixtureTokenizer:
+        """Render fixed public contexts and map sampled tokens to allowed fixture actions."""
+
+        eos_token_id = None
+
+        def apply_chat_template(self, messages, **kwargs):
+            self.patched = any("Patch applied" in message["content"] for message in messages)
+            return "after-patch" if self.patched else "initial"
+
+        def __call__(self, rendered, **kwargs):
+            ids = [2, 3] if rendered == "after-patch" else [1, 2]
+            return {"input_ids": torch.tensor([ids])}
+
+        def decode(self, generated, **kwargs):
+            if not self.patched and generated[0] % 2 == 0:
+                return json.dumps(
+                    {
+                        "tool_name": "apply_patch",
+                        "arguments": {"path": "solution.py", "patch": PATCH},
+                    }
+                )
+            return json.dumps({"tool_name": "submit", "arguments": {"reason": "fixture"}})
+
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(17)
+        base = transformers.Qwen3ForCausalLM(
+            transformers.Qwen3Config(
+                vocab_size=8,
+                hidden_size=16,
+                intermediate_size=32,
+                num_hidden_layers=1,
+                num_attention_heads=2,
+                num_key_value_heads=1,
+                head_dim=8,
+            )
+        )
+        model = attach_main_lora(base, target_modules=("q_proj", "v_proj"), rank=2)
+
+    image = os.environ.get("COPATCH_B_DOCKER_IMAGE")
+    if not image or not image.startswith("sha256:"):
+        pytest.fail("Set COPATCH_B_DOCKER_IMAGE to an existing immutable local image ID")
+    client = LocalModelClient(
+        LocalConfig(
+            model_id="tiny-random",
+            revision="fixture-17",
+            role_group="main",
+            do_sample=True,
+            max_new_tokens=1,
+        ),
+        model=model,
+        tokenizer=FixtureTokenizer(),
+    )
+    initial = tmp_path / "initial"
+    initial.mkdir()
+    (initial / "solution.py").write_text(INITIAL)
+    suite = PublicSuite(
+        "public",
+        "positive",
+        "solution.py",
+        "count_positive",
+        (PublicCase("mixed", "[[-1, 0, 1]]", "1"),),
+    )
+    store = {}
+    grader = Grader(
+        store,
+        {"positive": Task("solution.py", "count_positive", (Case("[[0, 1]]", "1"),))},
+        image,
+        Limits(seconds=20),
+    )
+    source_hashes = {}
+    runners = {}
+
+    def make_runner(task, _config, episode_id):
+        backend = CExecutionBackend.create(
+            task_id=task.task_id,
+            workspace_id=episode_id,
+            root=tmp_path / "runs",
+            initial_root=initial,
+            readable_files=task.allowed_files,
+            allowed_files=task.allowed_files,
+            suite_id=task.public_suite_id,
+            suites={"public": suite},
+            image=image,
+            snapshot_store=store,
+            limits=Limits(seconds=20),
+        )
+        source_hashes[episode_id] = backend.initial_hash
+        runner = EpisodeRunner(Runtime(client, {}, backend, tmp_path / "artifacts"))
+        runners[episode_id] = runner
+        return runner
+
+    task = TaskSpec(
+        task_id="positive",
+        description="Count strictly positive values",
+        entrypoint="count_positive",
+        allowed_files=("solution.py",),
+        public_suite_id="public",
+        budget=Budget(
+            max_main_steps=3,
+            max_sub_calls=0,
+            max_public_tests=0,
+            max_code_revisions=1,
+            max_generated_tokens=10,
+            wall_time_seconds=120,
+        ),
+        split="train",
+        task_family="fixture-positive",
+        difficulty="easy",
+        kind="function",
+        source_revision="handwritten-v1",
+        initial_snapshot="host-only-initial",
+        private_suite_id="fixture-hidden-positive",
+    )
+    optimizer = torch.optim.AdamW(trainable_main_parameters(model), lr=0.01)
+    before = {name: param.detach().clone() for name, param in model.named_parameters()}
+    result = training.sample_and_update(
+        model,
+        optimizer,
+        TrainingAdapter(make_runner, grader.score),
+        task,
+        RunConfig(mode="local", policy_version="old-fixture", seed=7),
+        settings=GRPOSettings(completion_budget=4),
+        group_id="integration-docker",
+    )
+
+    assert result.group.complete and len(result.group.attempts) == 4
+    assert len(source_hashes) == 4 and len(set(source_hashes.values())) == 1
+    assert {row.episode.reward for row in result.group.trajectories} == {0.0, 1.0}
+    assert result.loss is not None
+    for trajectory in result.group.trajectories:
+        record = trajectory.episode
+        assert record.final_snapshot_id in store and record.grade is not None
+        assert record.grade.submitted_snapshot_id == record.final_snapshot_id
+        source = runners[record.episode_id].trajectory(record.episode_id)
+        assert source.episode.grade is None and source.episode.reward is None
+        assert source.main_generations == trajectory.main_generations
+    assert any(
+        not torch.equal(param, before[name])
+        for name, param in model.named_parameters()
+        if param.requires_grad
+    )
+    assert all(
+        torch.equal(param, before[name])
+        for name, param in model.named_parameters()
+        if not param.requires_grad
+    )

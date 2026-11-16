@@ -1,14 +1,16 @@
+import json
+
 import pytest
 
 from copatch_rl.contracts import Budget, EpisodeRecord, ErrorCode, RunConfig, TaskSpec
 from copatch_rl.harness.evaluation import (
-    EpisodeNotSubmitted,
     EvaluationAdapter,
     EvaluationBoundaryError,
     convert_events,
 )
 
 runner_module = pytest.importorskip("copatch_rl.evaluation.runner")
+reports_module = pytest.importorskip("copatch_rl.evaluation.reports")
 trajectory_module = pytest.importorskip("copatch_rl.data.trajectories")
 conditions_module = pytest.importorskip("copatch_rl.evaluation.conditions")
 
@@ -134,28 +136,154 @@ def test_c_runner_consumes_adapter_and_preserves_mock_provenance(tmp_path):
     assert len(scored) == 1
 
 
-def test_non_submission_is_retained_without_fake_snapshot_or_grading():
+def test_non_submission_is_retained_without_fake_snapshot_or_grading(tmp_path):
     records = []
     adapter = make_adapter(
-        episode(final_snapshot_id=None, ended_by=ErrorCode.BUDGET_EXHAUSTED), records.append
+        episode(
+            final_snapshot_id=None,
+            ended_by=ErrorCode.BUDGET_EXHAUSTED,
+            cost_usd=None,
+        ),
+        records.append,
     )
-    with pytest.raises(EpisodeNotSubmitted):
-        adapter(condition(), entry(), 1)
-    assert records[0]["submitted_snapshot_id"] is None
-    assert records[0]["terminated_by"] == "BUDGET_EXHAUSTED"
-    assert adapter.failures[0].reason == "EPISODE_NOT_SUBMITTED"
+
+    def score(*unused):
+        pytest.fail("a non-submitted episode must never be graded")
+
+    path = tmp_path / "attempts.jsonl"
+    runner = runner_module.Runner(
+        harness=adapter, grader=score, journal=runner_module.Journal(path)
+    )
+    report = runner.run(condition(), "run")
+    assert report.attempts == 1
+    assert report.totals["NOT_SUBMITTED"] == 1
+    assert report.unknown_cost_rows == 1
+    assert report.cost is None
+    assert records == adapter.failures == []
+
+    row = runner_module.Journal(path).rows()[0]
+    assert row == report.rows[0]
+    assert row.submitted_snapshot_id is None
+    assert row.terminated_by == "BUDGET_EXHAUSTED"
+    assert row.episode_id == "e"
+    assert row.cost is None
+    assert runner.run(condition(), "run").rows == (row,)
+
+    outputs = reports_module.write_report(
+        tmp_path / "report",
+        run_id="run",
+        condition="C",
+        protocol={},
+        records=(row.task_record("function"),),
+        mock=True,
+    )
+    task_row = json.loads(outputs["per_task"].read_text())
+    assert task_row["terminated_by"] == "BUDGET_EXHAUSTED"
+    assert task_row["episode_id"] == "e"
+    assert task_row["final_pass"] is False
+    assert task_row["cost"] is None
+    summary = json.loads(outputs["summary"].read_text())["summary"]
+    assert summary["evaluated"] == 1
+    assert summary["final_all_pass"] == 0
+    assert summary["unknown_cost_rows"] == 1
+    assert summary["cost_per_attempt"] is None
 
 
-def test_unknown_cost_never_becomes_zero():
+@pytest.mark.parametrize(
+    ("reason", "status"),
+    [
+        (ErrorCode.TIMEOUT, "TIMEOUT"),
+        (ErrorCode.INFRA_ERROR, "INFRA_ERROR"),
+        (ErrorCode.API_RATE_LIMIT, "INFRA_ERROR"),
+        (ErrorCode.MODEL_ERROR, "INFRA_ERROR"),
+        (ErrorCode.TOOL_ERROR, "INFRA_ERROR"),
+    ],
+)
+def test_terminal_failure_preserves_status_even_with_an_incomplete_snapshot(
+    tmp_path, reason, status
+):
+    # The workspace can freeze a candidate before the Harness records a successful submit.
+    adapter = make_adapter(episode(final_snapshot_id="submitted", ended_by=reason))
+    runner = runner_module.Runner(
+        harness=adapter,
+        grader=lambda *_: pytest.fail("terminal failures must never be graded"),
+        journal=runner_module.Journal(tmp_path / "attempts.jsonl"),
+    )
+    row = runner.run(condition(), "run").rows[0]
+    assert row.status == status
+    assert row.terminated_by == reason.value
+    assert row.submitted_snapshot_id is None
+    expected = False if reason == ErrorCode.TIMEOUT else None
+    assert row.task_record("function").final_pass is expected
+
+
+def test_submission_with_unknown_cost_is_graded(tmp_path):
+    scored = []
+
+    def score(snapshot, task):
+        scored.append((snapshot, task))
+        return "SUCCESS"
+
     adapter = make_adapter(episode(cost_usd=None))
-    with pytest.raises(EvaluationBoundaryError):
-        adapter(condition(), entry(), 1)
-    assert adapter.failures[0].cost_usd is None
-    assert adapter.failures[0].reason == "C_OUTCOME_REQUIRES_KNOWN_COST"
+    runner = runner_module.Runner(
+        harness=adapter, grader=score, journal=runner_module.Journal(tmp_path / "attempts.jsonl")
+    )
+    report = runner.run(condition(), "run")
+    assert scored == [("submitted", "task")]
+    assert report.totals["SUCCESS"] == 1
+    assert report.rows[0].cost is None
+    assert report.cost is None
+    assert adapter.failures == []
 
 
-def test_initial_snapshot_mismatch_rejected():
+def test_mixed_batch_includes_unsubmitted_episode_in_correctness_denominator(tmp_path):
     adapter = make_adapter(episode())
+    adapter.run_episode = lambda task, config: (
+        episode(final_snapshot_id=None, ended_by=ErrorCode.INVALID_ACTION, cost_usd=None)
+        if config.seed == 7
+        else episode(episode_id="e-next")
+    )
+    scored = []
+
+    def score(snapshot, task):
+        scored.append((snapshot, task))
+        return "SUCCESS"
+
+    frozen = condition().model_copy(update={"seeds": (7, 8)})
+    journal = runner_module.Journal(tmp_path / "attempts.jsonl")
+    runner = runner_module.Runner(harness=adapter, grader=score, journal=journal)
+    report = runner.run(frozen, "run")
+    assert scored == [("submitted", "task")]
+    assert report.cost is None
+    assert report.attempts == 2
+    assert [row.status for row in report.rows] == ["NOT_SUBMITTED", "SUCCESS"]
+
+    outputs = reports_module.write_report(
+        tmp_path / "report",
+        run_id="run",
+        condition="C",
+        protocol={},
+        records=tuple(row.task_record("function") for row in report.rows),
+    )
+    summary = json.loads(outputs["summary"].read_text())["summary"]
+    assert summary["final_all_pass"] == 0.5
+    assert summary["unknown_cost_rows"] == 1
+
+
+def test_claimed_submission_without_snapshot_is_a_host_failure():
+    records = []
+    adapter = make_adapter(episode(final_snapshot_id=None), records.append)
+    with pytest.raises(EvaluationBoundaryError) as error:
+        adapter(condition(), entry(), 7)
+    assert error.value.failure.reason == "SUBMITTED_SNAPSHOT_MISSING"
+    assert records[0]["submitted_snapshot_id"] is None
+
+
+@pytest.mark.parametrize(
+    "record", [episode(), episode(final_snapshot_id=None, ended_by=ErrorCode.BUDGET_EXHAUSTED)]
+)
+def test_initial_snapshot_mismatch_rejected(record):
+    adapter = make_adapter(record)
     with pytest.raises(EvaluationBoundaryError):
         adapter(condition(), entry(snapshot_hash="wrong"), 1)
     assert adapter.failures[0].reason == "INITIAL_STATE_OR_PROVENANCE_MISMATCH"

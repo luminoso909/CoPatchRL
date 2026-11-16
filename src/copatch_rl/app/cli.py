@@ -1,4 +1,4 @@
-"""Module CLI; registering a global executable remains an A-owned packaging change."""
+"""CLI for agent runs, replay and local asset verification."""
 
 import argparse
 import hashlib
@@ -18,6 +18,13 @@ from copatch_rl.harness.checkpoints import CheckpointStore
 from copatch_rl.harness.events import storage_lock
 from copatch_rl.harness.state_db import StateDB
 from copatch_rl.harness.workflow import EpisodePaused, EpisodeRunner
+
+try:
+    from copatch_rl.training.assets import add_verify_arguments, verify_command
+except ModuleNotFoundError as error:
+    if error.name not in {"copatch_rl.training", "copatch_rl.training.assets"}:
+        raise
+    add_verify_arguments = verify_command = None
 
 
 def _digest(path: Path) -> str:
@@ -91,6 +98,11 @@ def resume(artifacts: Path, episode_id: str, pause_after_steps: int | None = Non
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m copatch_rl.app")
     commands = parser.add_subparsers(dest="command", required=True)
+    if add_verify_arguments is not None:
+        assets = commands.add_parser("assets", help="Check registered local assets")
+        asset_commands = assets.add_subparsers(dest="asset_command", required=True)
+        verify = asset_commands.add_parser("verify", help="Check revisions and SHA-256 digests")
+        add_verify_arguments(verify)
     demo = commands.add_parser("demo", help="Run a synthetic fixture; executes no candidate Python")
     demo.add_argument("--path", choices=["direct", "repair"], default="direct")
     demo.add_argument("--workflow", choices=["dynamic", "fixed", "single"], default="dynamic")
@@ -135,6 +147,8 @@ def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     service = None
     try:
+        if args.command == "assets" and verify_command is not None:
+            return verify_command(args)
         if args.command in {"demo", "run"}:
             if args.command == "demo":
                 service = RunService(args.artifacts)

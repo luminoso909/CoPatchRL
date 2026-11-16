@@ -1,8 +1,8 @@
 """Host-only bridges to C evaluation and trajectory validation.
 
-The public workflow still returns EpisodeRecord. C's current Outcome cannot express
-missing submissions or unknown costs; those attempts are retained as host failures,
-then rejected explicitly rather than inventing snapshot IDs or zero-cost outcomes.
+The public workflow returns EpisodeRecord. Legitimate terminal outcomes carry
+their actual termination reason, nullable submission and nullable cost into C.
+Contract or provenance errors stop the evaluation and retain a host failure.
 """
 
 from __future__ import annotations
@@ -40,10 +40,6 @@ class EvaluationBoundaryError(RuntimeError):
         self.failure = failure
 
 
-class EpisodeNotSubmitted(EvaluationBoundaryError):
-    pass
-
-
 class EvaluationAdapter:
     """C Runner callable enforcing frozen mode, budget, allowlist and initial source.
 
@@ -70,12 +66,11 @@ class EvaluationAdapter:
         self._failure_sink = failure_sink
         self.failures: list[HostFailure] = []
 
-    def _fail(self, failure: HostFailure, *, not_submitted: bool = False) -> None:
+    def _fail(self, failure: HostFailure) -> None:
         self.failures.append(failure)
         if self._failure_sink is not None:
             self._failure_sink(asdict(failure))
-        error = EpisodeNotSubmitted if not_submitted else EvaluationBoundaryError
-        raise error(failure)
+        raise EvaluationBoundaryError(failure)
 
     def __call__(self, condition: Any, entry: Any, seed: int) -> Any:
         from copatch_rl.evaluation.runner import Outcome
@@ -130,10 +125,9 @@ class EvaluationAdapter:
         }
         if episode.task_id != task.task_id or episode.policy_version != config.policy_version:
             self._fail(HostFailure(**common, reason="EPISODE_IDENTITY_MISMATCH"))
-        if episode.ended_by != ErrorCode.SUBMITTED or episode.final_snapshot_id is None:
-            self._fail(HostFailure(**common, reason="EPISODE_NOT_SUBMITTED"), not_submitted=True)
-        if episode.cost_usd is None:
-            self._fail(HostFailure(**common, reason="C_OUTCOME_REQUIRES_KNOWN_COST"))
+        submitted = episode.ended_by == ErrorCode.SUBMITTED
+        if submitted and episode.final_snapshot_id is None:
+            self._fail(HostFailure(**common, reason="SUBMITTED_SNAPSHOT_MISSING"))
         try:
             initial = self._initial_hash(episode)
             real = self._real(episode)
@@ -145,12 +139,15 @@ class EvaluationAdapter:
                 raise boundary from exc
         if initial != entry.snapshot_hash or type(real) is not bool:
             self._fail(HostFailure(**common, reason="INITIAL_STATE_OR_PROVENANCE_MISMATCH"))
+        # A snapshot registered just before timeout is retained in the episode log.
+        # The evaluation only grades a completed submission.
         return Outcome(
-            submitted_snapshot_id=episode.final_snapshot_id,
+            submitted_snapshot_id=episode.final_snapshot_id if submitted else None,
             initial_hash=initial,
             terminated_by=str(episode.ended_by),
             cost=episode.cost_usd,
             real=real,
+            episode_id=episode.episode_id,
         )
 
 

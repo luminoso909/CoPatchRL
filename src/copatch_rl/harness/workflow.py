@@ -138,6 +138,7 @@ class EpisodeRunner:
             task_id=task.task_id,
             run_id=episode_id,
             policy_version=config.policy_version,
+            env_seed=config.seed,
             workflow=self.runtime.workflow,
             initial_hash=self.runtime.backend.initial_hash,
             synthetic=self.synthetic,
@@ -446,6 +447,11 @@ class EpisodeRunner:
                 action_event = self._emit(
                     "action",
                     **self._identity(role, code_hash),
+                    **(
+                        getattr(self.runtime.main_client, "sft_identity", {})
+                        if role == Role.MAIN and response and response.main_generation
+                        else {}
+                    ),
                     action=action.model_dump(mode="json"),
                     visible_observation_ids=visible,
                     main_generation=response.main_generation.model_dump(mode="json")

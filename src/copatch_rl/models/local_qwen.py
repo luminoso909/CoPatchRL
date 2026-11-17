@@ -11,10 +11,12 @@ trainer must use that same convention; greedy traces are not GRPO rollouts.
 import hashlib
 import json
 import math
+import stat
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 from threading import Lock
 from typing import Any, Literal
@@ -37,6 +39,33 @@ from copatch_rl.models.base import (
     public_messages,
     tool_schemas,
 )
+
+
+def local_asset_hash(path: Path) -> str:
+    """Deterministic file/tree digest, matching A's registered asset hash format."""
+    mode = path.lstat().st_mode
+    if stat.S_ISREG(mode):
+        with path.open("rb") as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest()
+    if not stat.S_ISDIR(mode):
+        raise ValueError("local assets must contain only regular files and directories")
+    entries = sorted(path.rglob("*"))
+    digest = hashlib.sha256()
+    count = 0
+    for entry in entries:
+        mode = entry.lstat().st_mode
+        if stat.S_ISDIR(mode):
+            continue
+        if not stat.S_ISREG(mode):
+            raise ValueError("local assets must contain only regular files and directories")
+        digest.update(entry.relative_to(path).as_posix().encode())
+        digest.update(b"\0")
+        with entry.open("rb") as stream:
+            digest.update(hashlib.file_digest(stream, "sha256").digest())
+        count += 1
+    if not count:
+        raise ValueError("local asset directory is empty")
+    return digest.hexdigest()
 
 
 @dataclass(frozen=True)
@@ -122,6 +151,36 @@ class LocalModelClient:
     def model(self) -> Any:
         """The loaded instance, for owner-controlled optimizer/freeze assertions."""
         return self._model
+
+    @property
+    def sft_identity(self) -> dict[str, str]:
+        """Only loaded native Main sampling can supply Teacher/tokenizer identity.
+
+        The tokenizer is loaded from the same registered local model directory.
+        Asset preflight must establish its compatibility with the SFT target Main.
+        """
+        if self.settings.role_group != "main" or self._model is None or self._tokenizer is None:
+            return {}
+        return {
+            "teacher_model_id": self.settings.model_id,
+            "teacher_revision": self.settings.revision,
+            "tokenizer_revision": self.settings.revision,
+        }
+
+    @cached_property
+    def identity(self) -> dict[str, str | None]:
+        """Bind checkpoints to content, not only a mutable local directory name.
+
+        The manifest is computed once per loaded client. A resumed configured run
+        constructs fresh clients and recomputes it before accepting the checkpoint.
+        """
+        return {
+            key: local_asset_hash(Path(path)) if path is not None and Path(path).exists() else None
+            for key, path in (
+                ("model_sha256", self.settings.model_path),
+                ("adapter_sha256", self.settings.adapter_path),
+            )
+        }
 
     def metadata_for(self, trace_ctx: TraceContext) -> dict[str, Any]:
         key = (trace_ctx.episode_id, trace_ctx.session_id, trace_ctx.main_step)

@@ -165,6 +165,11 @@ class CExecutionBackend:
         self._new_files = self._writable - self._initial.keys()
         self.initial_hash = source_hash(self._initial)
         self._submitted: str | None = None
+        self._first_revision: Any | None = None
+
+    @property
+    def first_revision_snapshot_id(self) -> str | None:
+        return None if self._first_revision is None else self._first_revision.snapshot_id
 
     @classmethod
     def create(
@@ -279,7 +284,11 @@ class CExecutionBackend:
                 raise PatchError("Patch base hash does not match")
             before = dict(snapshot.files).get(path)
             after = apply_unified_patch(path, before, patch)
-            return self._workspace.apply_changes((FileChange(path, before, after),), base_hash)
+            new_hash = self._workspace.apply_changes((FileChange(path, before, after),), base_hash)
+            if self._first_revision is None and new_hash != base_hash:
+                self._first_revision = self._workspace.snapshot(f"{self.workspace_id}-first")
+                self._register(self._first_revision, purpose="first_revision")
+            return new_hash
         except PermissionError as exc:
             raise BackendError(ErrorCode.PERMISSION_DENIED, "Patch access denied") from exc
         except (PatchError, ValueError, TypeError) as exc:
@@ -293,9 +302,9 @@ class CExecutionBackend:
     def run_public_tests_limited(self, suite_id: str, timeout: float) -> PublicFeedback:
         """One wall-clock deadline across all cases, without mutating C's shared executor.
 
-        C's execution loop accepts cancellation; its Docker CLI setup calls still
-        have their own fixed subprocess timeout. A stalled setup is an upstream
-        boundary: the elapsed deadline is reported when C returns, never as success.
+        C shares cancellation/deadlines across Docker setup and candidate execution.
+        Mandatory container cleanup has a separate bounded safety grace; an expired
+        evaluation never becomes a successful public test.
         """
         from copatch_rl.execution.public_tests import Executor
         from copatch_rl.execution.sandbox import ExecutionResult
@@ -313,6 +322,11 @@ class CExecutionBackend:
             for parameter in parameters
         )
 
+        accepts_deadline = any(
+            parameter.name == "deadline" or parameter.kind == inspect.Parameter.VAR_KEYWORD
+            for parameter in parameters
+        )
+
         def limited_runner(snapshot: Any, entrypoint: str, image: str, limits: Any) -> Any:
             remaining = deadline - monotonic()
             if remaining <= 0:
@@ -326,6 +340,8 @@ class CExecutionBackend:
             timer.start()
             try:
                 kwargs = {"cancel": cancel} if accepts_cancel else {}
+                if accepts_deadline:
+                    kwargs["deadline"] = deadline
                 result = original_runner(snapshot, entrypoint, image, bounded, **kwargs)
             finally:
                 timer.cancel()
@@ -333,7 +349,7 @@ class CExecutionBackend:
                 return replace(result, status="TIMEOUT")
             return result
 
-        # C PR #2 exposes these constructor inputs internally. Keep this dependency
+        # C exposes these constructor inputs internally. Keep this dependency
         # here until A approves a public executor factory; never change its fields.
         bounded_executor = Executor(
             original._bindings,
@@ -371,14 +387,16 @@ class CExecutionBackend:
             },
         )
 
-    def _register(self, snapshot: Any) -> None:
+    def _register(self, snapshot: Any, *, purpose: str = "submission") -> None:
         from copatch_rl.execution.grader import Frozen
 
         old = self._snapshot_store.get(snapshot.snapshot_id)
-        if old is not None and (old.task_id != self.task_id or old.snapshot != snapshot):
+        if old is not None and (
+            old.task_id != self.task_id or old.snapshot != snapshot or old.purpose != purpose
+        ):
             raise BackendError(ErrorCode.INFRA_ERROR, "Snapshot identifier is already registered")
         self._snapshot_store[snapshot.snapshot_id] = Frozen(
-            self.task_id, snapshot, snapshot.code_hash
+            self.task_id, snapshot, snapshot.code_hash, purpose=purpose
         )
 
     def submit(self, snapshot_id: str) -> str:
@@ -415,10 +433,17 @@ class CExecutionBackend:
             "files": export_files(dict(snapshot.files)),
             "code_hash": snapshot.code_hash,
             "submitted_snapshot_id": self._submitted,
+            "first_revision": None
+            if self._first_revision is None
+            else {
+                "snapshot_id": self._first_revision.snapshot_id,
+                "code_hash": self._first_revision.code_hash,
+                "files": export_files(dict(self._first_revision.files)),
+            },
         }
 
     def restore_state(self, state: Mapping[str, Any]) -> None:
-        from copatch_rl.execution.workspace import FileChange
+        from copatch_rl.execution.workspace import FileChange, Snapshot
 
         files, submitted = restore_files(
             state,
@@ -432,6 +457,34 @@ class CExecutionBackend:
         if self._restore_factory is None:
             raise BackendError(ErrorCode.INFRA_ERROR, "A trusted restore factory is required")
         try:
+            first_revision = None
+            first = state.get("first_revision")
+            if first is not None:
+                if not isinstance(first, dict) or set(first) != {
+                    "snapshot_id",
+                    "code_hash",
+                    "files",
+                }:
+                    raise ValueError("invalid first revision checkpoint")
+                if first["snapshot_id"] != f"{self.workspace_id}-first":
+                    raise ValueError("first revision identity mismatch")
+                first_files, _ = restore_files(
+                    {
+                        **state,
+                        "files": first["files"],
+                        "code_hash": first["code_hash"],
+                        "submitted_snapshot_id": first["snapshot_id"],
+                    },
+                    task_id=self.task_id,
+                    workspace_id=self.workspace_id,
+                    initial=self._initial,
+                    readable=self._readable,
+                    writable=self._writable,
+                    synthetic=self.synthetic,
+                )
+                first_revision = Snapshot(
+                    first["snapshot_id"], tuple(sorted(first_files.items())), first["code_hash"]
+                )
             workspace, executor = self._restore_factory()
             initial = workspace.snapshot("restored-initial")
             if initial.code_hash != self.initial_hash or dict(initial.files) != self._initial:
@@ -445,6 +498,8 @@ class CExecutionBackend:
                 workspace.apply_changes(changes, self.initial_hash)
             if workspace.source_hash() != state["code_hash"]:
                 raise ValueError("restored source hash mismatch")
+            if first_revision is not None:
+                self._register(first_revision, purpose="first_revision")
             if submitted is not None:
                 snapshot = workspace.submit(submitted)
                 self._register(snapshot)
@@ -454,3 +509,4 @@ class CExecutionBackend:
             raise BackendError(ErrorCode.INFRA_ERROR, "Workspace restoration failed") from exc
         self._workspace, self._executor = workspace, executor
         self._submitted = submitted
+        self._first_revision = first_revision

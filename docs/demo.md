@@ -53,16 +53,16 @@ artifacts/
 
 接入真实执行需要 C 的 `execution/`，真实 Local 推理需要 A 选定并登记的本地权重。B 分支不下载正式资产。`models` 模块懒加载 ML 库；缺包、缺权重或错误配置会显式失败。
 
-随机小模型测试使用过以下临时依赖版本；它们尚未写入 A 所有的根依赖锁，正式版本由 A 的资产预检决定：
+在组合了 A/B/C 最新 PR 的审查树使用 A 锁定的训练依赖：
 
 ```bash
-uv pip install --python .venv/bin/python torch==2.8.0 transformers==4.57.1 peft==0.17.1
-.venv/bin/python -m pytest -q tests/test_models_local.py
+uv sync --locked --group train
+uv run --group train pytest -q tests/test_models_local.py
 ```
 
-该测试在内存构造随机模型，并在临时目录保存/重载；不下载预训练模型。安装额外包后使用 `.venv/bin/python` 跑可选 ML 测试，避免 `uv run` 同步锁定环境时移除额外依赖。
+该测试在内存构造随机模型，并在临时目录保存/重载；不下载预训练模型。独立 B 分支保留原依赖锁，不改 A 所有的锁文件；完整依赖和命令注册以 A PR 为准。
 
-任务文件使用现有 `TaskSpec` JSON；`initial_snapshot` 和 `private_suite_id` 仅留在宿主侧，模型只接收 `task.public_view()`。以下 `runtime.toml` 是部署模板，需替换本地路径、真实 revision 和镜像 ID；所有相对路径以 TOML 所在目录为基准：
+任务文件使用现有 `TaskSpec` JSON；`initial_snapshot` 和 `private_suite_id` 仅留在宿主侧，模型只接收 `task.public_view()`。以下 `runtime.toml` 是部署模板，需替换本地路径、真实 revision 和镜像 ID；普通相对路径以 TOML 所在目录为基准；`initial_root`、`public_suite` 可用唯一占位符 `{task_dir}` 指向本条任务 JSON 的目录，多任务可共用运行配置：
 
 ```toml
 [run]
@@ -93,10 +93,10 @@ revision = "registered-immutable-revision"
 model_path = "models/sub"
 
 [execution]
-initial_root = "initial"
+initial_root = "{task_dir}/initial"
 root = "workspaces"
 readable_files = ["solution.py", "README.txt"]
-public_suite = "public.json"
+public_suite = "{task_dir}/public.json"
 image = "sha256:REPLACE_WITH_REGISTERED_IMAGE_ID"
 new_files = []
 
@@ -149,7 +149,7 @@ uv run python -m copatch_rl.app run --task task.json --config runtime.toml --run
 uv run python -m copatch_rl.app serve --task task.json --config runtime.toml --artifacts artifacts
 ```
 
-配置 Web 时任务、配置文件由 CLI 预登记，网页不能任意指定文件路径或 Python 工厂。仅监听 loopback，POST 校验 Host、Origin 和 CSRF token。任务配置在登记后变化会拒绝执行。当前 `python -m copatch_rl.app` 是实际可用入口；`copatch run/demo/web` 的全局命令注册交由 A 合并工程配置。
+配置 Web 时任务、配置文件由 CLI 预登记，网页不能任意指定文件路径或 Python 工厂。仅监听 loopback，POST 校验 Host、Origin 和 CSRF token。任务配置在登记后变化会拒绝执行。A PR 注册 `copatch` 命令；组合审查树可用 `copatch run`、`copatch serve`、`copatch inspect --episode-id ID`，与 `python -m copatch_rl.app` 共用实现。
 
 ## 4. A/C 的 Python 接入
 
@@ -167,15 +167,50 @@ with bind_runtime(runtime):
 
 Local `old_logprobs` 对应温度及 top-p 处理后的实际行为分布，A 重算新概率必须采用同一口径。每步 RNG 由 run seed、session、step、role 派生并记录。贪心调用保留点质量 logprob=0，同时标记 `grpo_eligible=false`；GRPO 要显式配置 `do_sample=true`。Local 使用完整前缀逐 token forward，不跨 session 保留 KV cache；这优先保证 Stage 1 的边界正确性，正式 4B 吞吐待预检评估。
 
-内部适配器实现 `generate_limited(..., max_output_tokens, timeout)`，后端实现 `run_public_tests_limited(suite_id, timeout)`；这是 B 内部能力，没有改公共 Protocol。所有 Main/Sub 生成 token、委派次数、测试次数、修改次数、Main 步数及墙钟均由宿主记账；输入 token 保留在 usage 与费用记录中。C 测试桥在整套测试上共享剩余期限并取消运行中的候选进程；C 内部 Docker setup/cleanup CLI 的固定超时仍由 C 管理。
+内部适配器实现 `generate_limited(..., max_output_tokens, timeout)`，后端实现 `run_public_tests_limited(suite_id, timeout)`；这是 B 内部能力，没有改公共 Protocol。所有 Main/Sub 生成 token、委派次数、测试次数、修改次数、Main 步数及墙钟均由宿主记账；输入 token 保留在 usage 与费用记录中。C 测试桥在整套测试上共享剩余期限，传入 deadline/cancellation；C Docker 准备与执行共享期限，强制清理容器另有最多五秒安全宽限。
 
 C 的 `CExecutionBackend.create(...)` 封装 Workspace/Executor；`submit` 将 `Frozen` 快照登记到显式共享的 `snapshot_store`，独立 Grader 读取同一 store。源码/快照放入 B 持久化检查点后，可在新进程恢复并重新登记。新增的内部物理目录不会改变逻辑 workspace ID。
 
-仓库任务由可信宿主用 C 的 `RepositorySuite` 构造 backend，TOML 可选择 `execution.factory="your_module:build_backend"`。工厂接受命名参数 `task, run_id, config, config_dir, resume`，返回同一 ExecutionBackend 能力；预先登记公开 suite、只读/可写路径、初始 revision 与镜像，不向模型开放构造权限。当前 C 仓库 pytest 报告为 `diagnostic_only`，B 保留该状态，不把诊断全过升级为可信评分成功。
+函数与仓库任务均使用内置 C loader；仓库公开 JSON 按 `load_repository_suite` 的 `suite_id/task_id/tests/tests_hash/nodeids/image_id` 格式。公开测试与宿主独立评分分离，私有 Grader JSON 不进入模型上下文。受信 `run` 的自定义 `execution.factory` 仍可用；配置驱动的训练/评测只接受内置加载器。
 
-`harness.evaluation.EvaluationAdapter` 对接 C Runner，校验冻结 mode、budget、allowed_files、初始 hash 与策略版本。宿主工厂还需绑定条件中的模型、Prompt、workflow 和实现 hash。C 当前 Outcome 不能表示未提交/未知成本；B 将这些尝试写入可注入 `failure_sink` 后显式抛出边界错误，不能由调用方捕获后丢弃失败样本。正式评测前由 C 扩展失败记账。`convert_events()` 将 B action/observation 和原始 Main 生成段投影成 C 可验证事件，其余原始事件继续留存。
+`app.training.build_training_task` 为 A 返回 `(TrainingAdapter, TaskSpec, RunConfig)`。Main 注入 A 已验证的 model/tokenizer，保留 LoRA 可训练标记，拒绝 runtime 的 Main `adapter_path`。每条 rollout 独立 backend/session/workspace；调用者传运行级 `client_cache` 复用同身份冻结 Sub。A 负责 G=4、策略版本、资产 Manifest、优化器及 checkpoint。
 
-## 5. 验证命令
+`app.evaluation.evaluation_identity` 从实际运行文件构造冻结 Condition 的模型内容 SHA、tokenizer/adapter、Prompt、工具 Schema、实现、解码参数、公开/私有用例和不可变镜像身份；冻结后不得重算来迁就变更。C/D 动态组必须使用 A 训练导出的 `copatch_lineage.json`；A 的无 torch loader 验证 adapter 权重/配置 hash，B 核对 Main base 及实际 SFT 来源，拒绝将任意 adapter 仅凭声明标为 GRPO 后继。`build_evaluation` 在模型运行前逐项核验，并为 C `Attempt` 建立独立 episode/workspace。恢复同一 attempt 会重建宿主快照登记且不重复模型调用；协议不匹配显式失败。初始化 I/O 故障保留脱敏事件并作为 INFRA_ERROR 进入 C journal，运行期失败、未提交及未知成本也保留原分母。
+
+首次真正改变源码的补丁单独冻结为 `first_revision`，随检查点恢复。episode 结束后宿主分别评分首版和终稿，向 C 提供 `initial_pass/public_pass` 与角色调用、token、合法动作、墙钟事实；任何私测结果都不回流 Main。`convert_events()` 保留原始 Main 生成段供 A/C 校验；`episode_start.env_seed` 绑定环境随机种子。
+
+## 5. 配置驱动训练与评测
+
+只在组合审查树执行手写 fixture / 随机模型验证。正式资产加载、正式训练和 Held-out 仍受阶段门槛限制：
+
+```bash
+uv run --group train copatch train --stage sft --config configs/sft.toml
+uv run --group train copatch train --stage grpo --config configs/grpo.toml
+uv run --group train copatch train --stage grpo --config configs/grpo.toml --resume
+uv run --group train copatch evaluate --config evaluation.json
+```
+
+Local Teacher 原生 Main action 记录客户端提供的 Teacher model/revision 与 tokenizer revision，C `data.manifests.extract_sft_decisions` 从这些原事件提取，要求逐条显式审核；不允许外部 row 伪造身份或重 tokenize。Teacher tokenizer 必须与目标 Main 一致，由资产 Gate 验证。HTTP 客户端仍支持应用/Hybrid，但缺原生 token 段时不能导出可训练 SFT 轨迹。
+
+训练入口委托 A `training.runner.run_training`；配置的 `[run]` 指定已校验输入 Manifest、输出目录、步数及 checkpoint，具体 schema 见 [A 交接](handoffs/stage1_a.md)。GRPO 输入任务行含 `task_id/task/runtime/grader`，路径相对所属 JSONL；私有 grader 路径由宿主管理。
+
+评测入口委托 C `evaluation.command.run_evaluation`。示例配置的路径都相对此 JSON：
+
+```json
+{
+  "schema_version": 1,
+  "run_id": "synthetic-review",
+  "output_dir": "artifacts/evaluation",
+  "provenance": "synthetic",
+  "max_attempts": 2,
+  "tasks": [{"task_id": "fixture", "task": "task.json", "grader": "host-private.json", "family": "handwritten"}],
+  "conditions": [{"path": "condition.json", "runtime": "runtime.toml"}]
+}
+```
+
+每种 group/layer/mode 使用单独冻结 Condition 和对应 runtime，C 保存逐题 journal、完整协议与报告；所有尝试成本累计。单体/固定配置不需要 `[main]`。评测不得通过配置自报 `initial_pass/public_pass`；它们来自实际首版独立评分及与终稿源码绑定的公开反馈。
+
+## 6. 验证命令
 
 ```bash
 uv run ruff check src tests
@@ -183,11 +218,11 @@ uv run ruff format --check src tests
 uv run pytest -q
 ```
 
-单独 B 分支会跳过 C 尚未合并的集成模块，以及默认未装的 ML 依赖。C+B 合并工作树上的全部质量检查、可选 ML 和真实 Docker 结果见交接文档。Docker 项必须显式开启，使用已存在的不可变镜像，不自动拉取：
+单独 B 分支会跳过 C 尚未合并的集成模块，以及默认未装的 ML 依赖。A/B/C 独立集成审查树上的全部质量检查、可选 ML 和真实 Docker 结果见交接文档。Docker 项必须显式开启，使用已存在的不可变镜像，不自动拉取：
 
 ```bash
 COPATCH_B_DOCKER_TESTS=1 COPATCH_B_DOCKER_IMAGE=sha256:YOUR_EXISTING_IMAGE_ID \
-  .venv/bin/python -m pytest -q tests/test_harness_execution_docker.py
+  .venv/bin/python -m pytest -q tests/test_harness_execution_docker.py tests/test_app_completeness.py
 ```
 
 测试用手写函数和合成模型响应，执行、源码 hash、补丁、恢复和独立评分实际经过 C + Docker；这与使用真实 Qwen/在线 Sub 的验收分开记录。

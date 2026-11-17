@@ -115,8 +115,15 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--artifacts", type=Path)
     run.add_argument("--run-id", default=None)
     run.add_argument("--pause-after-steps", type=int)
+    train = commands.add_parser("train", help="Run configured Main-only SFT or GRPO")
+    train.add_argument("--stage", choices=["sft", "grpo"], required=True)
+    train.add_argument("--config", type=Path, required=True)
+    train.add_argument("--resume", action="store_true")
+    evaluate = commands.add_parser("evaluate", help="Evaluate a frozen task/condition manifest")
+    evaluate.add_argument("--config", type=Path, required=True)
     inspect = commands.add_parser("inspect", help="Read recorded output without model calls")
-    inspect.add_argument("episode_id")
+    inspect.add_argument("episode_id", nargs="?")
+    inspect.add_argument("--episode-id", dest="named_episode_id")
     inspect.add_argument("--artifacts", type=Path, default=Path("artifacts"))
     inspect.add_argument("--events", action="store_true")
     restore = commands.add_parser("resume", help="Resume a committed action boundary")
@@ -149,6 +156,16 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "assets" and verify_command is not None:
             return verify_command(args)
+        if args.command == "train":
+            from copatch_rl.training.runner import run_training
+
+            _print(run_training(args.config, stage=args.stage, resume=args.resume))
+            return 0
+        if args.command == "evaluate":
+            from copatch_rl.evaluation.command import run_evaluation
+
+            _print(run_evaluation(args.config))
+            return 0
         if args.command in {"demo", "run"}:
             if args.command == "demo":
                 service = RunService(args.artifacts)
@@ -170,8 +187,10 @@ def main(argv: list[str] | None = None) -> int:
             )
             return _result_code(row)
         if args.command == "inspect":
+            if bool(args.episode_id) == bool(args.named_episode_id):
+                raise ValueError("provide exactly one episode ID")
             service = RunService(args.artifacts)
-            result = service.inspect(args.episode_id)
+            result = service.inspect(args.episode_id or args.named_episode_id)
             if not args.events:
                 result["event_count"] = len(result.pop("events"))
             _print(result)

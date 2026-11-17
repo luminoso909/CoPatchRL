@@ -2,6 +2,8 @@
 
 阶段以验收证据放行。完整任务、负责人和风险见 [V2.1 第 18–19 章](copatch_rl_v2.1.md#ch18)。
 
+当前处于 **Stage 1 代码审查与三方集成**。A/B/C 补齐情况、确定缺陷的修复归属、最终测试及未验证项统一记录在 [完整性审查](handoffs/stage1_completeness_review.md)，各自交接见 [A](handoffs/stage1_a.md)、[B](handoffs/stage1_b.md)、[C](handoffs/stage1_c.md)。三个 PR 尚未合并，正式资产预检与 `stage1-accepted` 尚未放行。
+
 | 阶段 | 工作范围 | 放行条件 |
 | --- | --- | --- |
 | Bootstrap | A 初始化仓库、依赖锁和质量检查，定义公共契约、共享 Mock、资产登记模板和文件所有权。 | 干净环境 `uv sync --locked` 后可导入，Ruff 和 pytest 通过，Mock 样例验证合法动作、观察与错误分支。A 审查候选提交，向 B/C 发布相同的基线哈希。 |

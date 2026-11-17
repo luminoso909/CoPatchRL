@@ -19,14 +19,18 @@
 
 Bootstrap 提供可导入的 [公共契约 v1](../src/copatch_rl/contracts.py)、[共享 Mock](../tests/conftest.py) 和 [合法及非法样例](../tests/fixtures/bootstrap_cases.json)。`ModelClient.generate(role, messages, tools, config, trace_ctx)` 接收公开消息和允许的 `ToolName`。适配器可用 `Action.argument_schema(tool_name)` 获取入参结构，并从宿主 `TraceContext` 填入 `main_step`。角色权限、文件范围、预算和执行安全由 Stage 1 的工具分派和执行器检查。
 
-运行模块在 Stage 1 实现。以下签名是本阶段交接边界。
+以下为当前 Stage 1 三方组合实现的交接边界；各独立 PR 未包含其他所有者的模块。完整审查、实测与尚未放行的资产预检见 [Stage 1 审查记录](handoffs/stage1_completeness_review.md)。
 
 仓库任务沿用 v1 的公开视图与工具接口。恢复与独立评分需要的仓库来源、提交、镜像和私有用例索引可由宿主 Manifest 关联。若需扩展公开字段，由 A 审核契约和兼容测试后发布。
 
 | 所有者 | Stage 1 接口 | 交接边界 |
 | --- | --- | --- |
 | B | `run_episode(task: TaskSpec, config: RunConfig) -> EpisodeRecord`，以及模型适配、会话、上下文和工具分派 | 把模型响应归一为 `ModelResponse`，校验 `Action` 并形成 `Observation`。记录 `MainGeneration` 的真实采样字段。没有采样数据时保留 `None`。 |
-| C | `Executor.run_public_tests(workspace_id, suite_id)`、`Grader.score(submitted_snapshot_id, task_id) -> GraderResult`、`EvaluationRunner.run(condition_id, task_manifest)` | 提供函数和仓库任务的隔离执行、公开反馈、终局私测与分层对照。区分候选失败和基础设施故障。 |
-| A | `TrainingAdapter.sample_group(task_id, policy_version, group_size) -> list[Trajectory]`，以及 SFT/GRPO、Reward 和 Checkpoint | 复用 B 的运行入口和 C 的终局评分，验证同题采样、Main-only mask、旧 logprob、参数冻结和恢复。 |
+| C | `Executor.run_public_tests(workspace_id, suite_id)`、`Grader.score(submitted_snapshot_id, task_id) -> GraderResult`、`Runner.run(condition, run_id)`；配置入口为 `evaluation.command.run_evaluation(config_path)` | 提供函数和仓库任务的隔离执行、公开反馈、终局私测与分层对照。区分候选失败和基础设施故障，保留所有尝试成本及全任务分母。 |
+| A | `TrainingAdapter.sample_group(task, config, *, group_size=4, max_infra_retries=1, group_id=None) -> RolloutGroup`；配置入口为 `training.runner.run_training(config_path, *, stage, resume=False)` | 复用 B 的运行入口和 C 的终局评分，返回原始尝试、可用轨迹及完整组状态，验证同题采样、Main-only mask、旧 logprob、参数冻结和恢复。 |
+
+B 的 `app.training.build_training_task` 将 A 注入的 Main 模型连接到独立 episode 和 C 评分器；`app.evaluation.build_evaluation` 为 C 的评测运行器提供冻结条件对应的 runtime。C 的 Task/SFT/GRPO Manifest 校验资产内容与原始事件，A 的 adapter lineage 将导出权重绑定到 checkpoint 及共同 SFT 起点。模块内部新增接口没有修改公共 `contracts.py`。
+
+仓库可信评分只接受宿主审核、精确覆盖 F2P/P2P 的独立 oracle；候选进程自己的 pytest 报告保留为诊断。正式仓库任务的 oracle 映射与覆盖必须经资产 Gate 验证，详见 [ADR 0002](ADR/0002-stage1-training-and-grading.md)。
 
 技术细节与最终指标见 [V2.1 实施方案](copatch_rl_v2.1.md)，阶段门槛见 [PLAN](PLAN.md)。

@@ -1,0 +1,33 @@
+# Uses local frozen Sub models and a verified SFT checkpoint; no replay training.
+[model]
+target_modules = ["q_proj", "v_proj"] # Must match the SFT adapter and selected model.
+rank = 8
+alpha = 16
+dropout = 0.0
+dtype = "float32"
+loader = "causal_lm"
+
+[sft]
+learning_rate = 0.0001
+
+[grpo]
+learning_rate = 0.000005
+group_size = 4
+max_infra_retries = 1
+clip_epsilon = 0.2
+completion_budget = 4096
+temperature = 1.0
+top_p = 1.0
+
+[run]
+run_id = "grpo-local"
+assets_config = "assets.example.toml"
+input_manifest = "../datasets/manifests/train-runtime-tasks.json"
+output_dir = "../artifacts/training/grpo"
+initial_checkpoint = "../artifacts/training/sft/checkpoint.pt"
+device = "cpu"
+seed = 42
+max_steps = 800
+batch_size = 1
+shuffle = true
+allow_synthetic = false

@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 from dataclasses import replace
@@ -172,6 +173,75 @@ def test_metadata(fault, code):
     else:
         a = replace(a, trusted_implementations=False)
     assert code in validate(row, assignment, a, runner=fake).reasons
+
+
+def reviewed_public_code():
+    row, assignment, assets = inputs()
+    description = "Repair the public defect below.\n```python\ndef answer(x): return 1\n```\n"
+    row["task"]["description"] = row["raw"]["problem_statement"] = description
+    row["description_code_review"] = {
+        "description_sha256": "sha256:" + hashlib.sha256(description.encode("utf-8")).hexdigest(),
+        "reviewer": "host-reviewer",
+        "reason": "Only the public defective implementation is shown.",
+    }
+    return row, assignment, assets
+
+
+def test_validate_reviewed_public_defect_code():
+    row, assignment, assets = reviewed_public_code()
+    result = validate(row, assignment, assets, runner=fake)
+    assert result.decision == "accept", result
+    assert len(result.stages) == 3
+
+
+@pytest.mark.parametrize(
+    "fault",
+    ["missing", "type", "hash", "reviewer", "reason", "task", "raw", "both", "removed_fence"],
+)
+def test_validate_rechecks_exact_public_description_review(fault):
+    row, assignment, assets = reviewed_public_code()
+    review = row["description_code_review"]
+    if fault == "missing":
+        del row["description_code_review"]
+    elif fault == "type":
+        row["description_code_review"] = True
+    elif fault == "hash":
+        review["description_sha256"] = "sha256:" + "0" * 64
+    elif fault in {"reviewer", "reason"}:
+        review[fault] = " "
+    elif fault in {"task", "raw", "both"}:
+        if fault != "raw":
+            row["task"]["description"] += " "
+        if fault != "task":
+            row["raw"]["problem_statement"] += " "
+    else:
+        description = row["task"]["description"].replace("```", "")
+        row["task"]["description"] = row["raw"]["problem_statement"] = description
+    result = validate(row, assignment, assets, runner=fake)
+    assert result.decision == "quarantine"
+    assert result.reasons == ("DESCRIPTION_REVIEW_INVALID",)
+    assert not result.stages
+
+
+@pytest.mark.parametrize("leak", ["diff", "reference_marker", "patch", "reference", "tests"])
+def test_validate_review_never_overrides_answer_or_test_leak(leak):
+    row, assignment, assets = reviewed_public_code()
+    snippets = {
+        "diff": "diff --git a/solution.py b/solution.py",
+        "reference_marker": "reference answer: use x + 1",
+        "patch": row["raw"]["patch"],
+        "reference": assets.snapshots["ref"].files[0][1].decode(),
+        "tests": assets.suite.tests[0][1].decode(),
+    }
+    description = row["task"]["description"] + snippets[leak]
+    row["task"]["description"] = row["raw"]["problem_statement"] = description
+    row["description_code_review"]["description_sha256"] = (
+        "sha256:" + hashlib.sha256(description.encode("utf-8")).hexdigest()
+    )
+    result = validate(row, assignment, assets, runner=fake)
+    assert result.decision == "quarantine"
+    assert result.reasons == ("DESCRIPTION_LEAK",)
+    assert not result.stages
 
 
 @pytest.mark.skipif(os.environ.get("COPATCH_DOCKER_TESTS") != "1", reason="real Docker opt-in")

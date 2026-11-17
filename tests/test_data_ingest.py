@@ -1,3 +1,4 @@
+import hashlib
 import json
 
 import pytest
@@ -201,3 +202,99 @@ def test_unreviewed_description():
             known_revisions={"mbpp": {"v"}},
             metadata=host,
         )
+
+
+def reviewed_code_batch():
+    rows, host = batch("swe-smith")
+    # SWE-smith public problem statements can quote the defective code, not its repair.
+    description = "\n修复以下公开缺陷代码：\r\n```python\r\ndef answer(x): return 1\r\n```\r\n"
+    rows[0]["problem_statement"] = description
+    host["issue-1"]["description_code_review"] = {
+        "description_sha256": "sha256:" + hashlib.sha256(description.encode("utf-8")).hexdigest(),
+        "reviewer": "host-reviewer-private",
+        "reason": "Checked public defect context; no reference repair or hidden tests.",
+    }
+    return rows, host
+
+
+def ingest_reviewed(rows, host):
+    return ingest(
+        "swe-smith",
+        rows,
+        revision="synthetic-v1",
+        license_id="synthetic-license",
+        known_revisions={"swe-smith": {"synthetic-v1"}},
+        metadata=host,
+    )
+
+
+def test_reviewed_public_defect_code_is_preserved_and_review_stays_private():
+    rows, host = reviewed_code_batch()
+    result = ingest_reviewed(rows, host)
+    private = json.loads(result.private_index)[0]
+    description = rows[0]["problem_statement"]
+    assert result.tasks[0].public_view().description.encode("utf-8") == description.encode("utf-8")
+    assert private["raw"]["problem_statement"] == private["task"]["description"] == description
+    assert private["description_code_review"] == host["issue-1"]["description_code_review"]
+    assert private["patch_direction"] == "inject_defect"
+    for public in (
+        result.public_manifest.decode(),
+        result.tasks[0].public_view().model_dump_json(),
+    ):
+        assert "description_code_review" not in public
+        assert "host-reviewer-private" not in public
+    host["issue-1"]["description_code_review"]["reason"] = "Second host review of the same text."
+    reviewed_again = ingest_reviewed(rows, host)
+    assert result.public_manifest == reviewed_again.public_manifest
+    assert result.private_index != reviewed_again.private_index
+
+
+@pytest.mark.parametrize(
+    "fault",
+    ["missing", "raw_only", "type", "hash", "reviewer", "reason", "changed", "unreviewed"],
+)
+def test_public_code_requires_current_host_review(fault):
+    rows, host = reviewed_code_batch()
+    metadata = host["issue-1"]
+    review = metadata["description_code_review"]
+    if fault == "missing":
+        del metadata["description_code_review"]
+    elif fault == "raw_only":
+        rows[0]["description_code_review"] = metadata.pop("description_code_review")
+    elif fault == "type":
+        metadata["description_code_review"] = True
+    elif fault == "hash":
+        review["description_sha256"] = "sha256:" + "0" * 64
+    elif fault in {"reviewer", "reason"}:
+        review[fault] = " "
+    elif fault == "changed":
+        rows[0]["problem_statement"] += " "
+    else:
+        metadata["description_reviewed"] = False
+    with pytest.raises(ValueError):
+        ingest_reviewed(rows, host)
+
+
+@pytest.mark.parametrize(
+    "leak",
+    [
+        "diff --git a/solution.py b/solution.py",
+        "@@ -1 +1 @@",
+        "reference answer: use x + 1",
+        "reference implementation: use x + 1",
+        "参考答案：返回 x + 1",
+        "答案：返回 x + 1",
+        "def answer(x): return x + 1",
+        "assert answer(1) == 2",
+    ],
+)
+def test_public_code_review_cannot_override_answer_or_test_rejection(leak):
+    rows, host = reviewed_code_batch()
+    rows[0]["code"] = "def answer(x): return x + 1"
+    rows[0]["test_list"] = ["assert answer(1) == 2"]
+    rows[0]["problem_statement"] += leak
+    host["issue-1"]["description_code_review"]["description_sha256"] = (
+        "sha256:" + hashlib.sha256(rows[0]["problem_statement"].encode("utf-8")).hexdigest()
+    )
+    with pytest.raises(ValueError, match="leakage review|answer or test"):
+        ingest_reviewed(rows, host)

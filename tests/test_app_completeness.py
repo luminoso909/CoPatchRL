@@ -381,12 +381,11 @@ def test_evaluation_cli_first_revision_grade_and_attempt_resume(
     pytest.importorskip("copatch_rl.evaluation.command")
     if docker_mode and os.environ.get("COPATCH_B_DOCKER_TESTS") != "1":
         pytest.skip("real B/C evaluation Docker opt-in")
+    from copatch_rl.app import config as app_config
+    from copatch_rl.app.evaluation import build_evaluation
     from copatch_rl.evaluation.runner import Attempt
     from copatch_rl.execution import grader as grading
     from copatch_rl.execution.sandbox import ExecutionResult
-
-    from copatch_rl.app import config as app_config
-    from copatch_rl.app.evaluation import build_evaluation
     from copatch_rl.harness.execution import CExecutionBackend
 
     task, runtime, grader = inputs(tmp_path)
@@ -493,9 +492,8 @@ def test_evaluation_workspace_failure_is_journaled_and_protocol_error_is_not_swa
     monkeypatch,
 ):
     pytest.importorskip("copatch_rl.evaluation.runner")
-    from copatch_rl.evaluation.runner import Journal, Runner
-
     from copatch_rl.app import evaluation
+    from copatch_rl.evaluation.runner import Journal, Runner
     from copatch_rl.harness.events import EventStore
 
     task, runtime, grader = inputs(tmp_path)

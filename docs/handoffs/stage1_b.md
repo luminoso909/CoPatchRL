@@ -1,6 +1,8 @@
 # Stage 1 · B 交接
 
-本轮按 V2.1 第 3–5、16–19 章完成 B 的代码完整性审查并补齐配置入口。所有改动仍为 Stage 1 工程实现；未合并 main、下载正式资产或启动 Stage 2。完整项目 Gate 等待 A/C 最新 PR 的统一审查与测试，再按 PLAN 执行资产预检。
+本轮最终三方组合验收已通过：**711 passed / 0 failed / 0 skipped**（全部 Docker 开关开启）；锁文件、Ruff 和格式检查通过。B 受测代码为 `4711878e0fc3c367977e2f22c81df9f4ce1f8def`，后续本交接结果提交只修改文档。三方审查矩阵、环境与复现命令见 [完整性审查](https://github.com/luminoso909/CoPatch-RL/blob/stage1/a-training/docs/handoffs/stage1_completeness_review.md)。最终线上 head 见 PR #3；尚未合并 main 或发布 Stage Gate。
+
+本轮按 V2.1 第 3–5、16–19 章完成 B 的代码完整性审查并补齐配置入口。所有改动仍为 Stage 1 工程实现；未合并 main、下载正式资产或启动 Stage 2。三方统一审查与测试已通过；完整项目 Gate 仍需负责人合并，并按 PLAN 执行资产预检。
 
 | 字段 | 记录 |
 | --- | --- |
@@ -12,7 +14,7 @@
 | changed_files | 本轮 `app/{cli,config,training,evaluation}.py`、`harness/{execution,workflow}.py`、`models/local_qwen.py`、`tests/test_app_completeness.py`、本交接/证据和 `docs/demo.md`；以 `git diff --name-only 12ba149...HEAD` 复核 |
 | tests_passed | B 独立树 227 passed / 36 skipped；专门组合 Docker 回归 80 passed / 0 skipped。命令、数量及覆盖边界见 [证据记录](stage1_b_evidence.txt)。B 单独树显式跳过未合入 A/C 的测试；独立组合树实际执行跨模块与 Docker 用例。 |
 | evidence_paths | [使用与配置](../demo.md)、[新应用集成测试](../../tests/test_app_completeness.py)、[C 执行测试](../../tests/test_harness_execution_c.py)、[Docker/训练桥测试](../../tests/test_harness_execution_docker.py)、[模型测试](../../tests/test_models_local.py)、[存储测试](../../tests/test_harness_storage.py) |
-| risks | 正式 Qwen 4B、在线 Hybrid、正式仓库资产与吞吐尚未验收；随机模型和手写 fixture 只证明工程机制；跨所有者最新提交须由 A 统一复测 |
+| risks | 正式 Qwen 4B、在线 Hybrid、正式仓库资产与吞吐尚未验收；随机模型和手写 fixture 只证明工程机制；三方最新代码已统一复测，证据见本页顶部 |
 
 ## 完整性映射
 
@@ -43,6 +45,6 @@
 
 本轮专门组合测试使用随机 tiny Qwen、手写函数/公开及私有 fixture、已缓存 Python Docker 镜像。实际执行了模型 forward/采样、LoRA 数值更新、C Docker 评分、首版与终稿分离、CLI 入口、恢复及新 attempt。合成客户端与随机模型记录为工程测试，不是正式 RL 或 benchmark 结果。没有付费在线调用，也没有正式模型、数据、任务镜像下载。
 
-B 独立 PR 不混入其他成员提交；A 统一组合 A/B/C 最新提交、运行全量 Ruff/pytest/Docker 并更新审查证据。当前用户授权只更新 PR，不合并 main、不进入 Stage 2。先前关于 C Outcome 不支持未提交/未知成本、仓库独立评分未完成、CLI 未接线的旧阻塞已由本轮 A/B/C 协作替换；正式资产 Gate 仍未执行。
+B 独立 PR 不混入其他成员提交；A 已统一组合 A/B/C 最新代码、运行全量 Ruff/pytest/Docker 并更新审查证据。当前用户授权只更新 PR，不合并 main、不进入 Stage 2。先前关于 C Outcome 不支持未提交/未知成本、仓库独立评分未完成、CLI 未接线的旧阻塞已由本轮 A/B/C 协作替换；正式资产 Gate 仍未执行。
 
 Local 推理逐 token 完整前缀 forward 的正式 4B 性能待预检，内核中途不能安全强杀；HTTP DNS/初始 TCP 仍受操作系统期限约束；Docker强制清理有五秒安全宽限。运行中配置/模型资产必须冻结，重建客户端会重新校验内容。训练中的 Main 身份与 checkpoint 完整性由 A 校验，不能用 B 的声明 revision 替代正式资产登记。

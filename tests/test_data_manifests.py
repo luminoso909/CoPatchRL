@@ -7,7 +7,13 @@ from pathlib import Path
 import pytest
 
 from copatch_rl.contracts import EpisodeRecord, MainGeneration, Observation, Trajectory
-from copatch_rl.data.manifests import FileReference, build_manifest, verify_manifest
+from copatch_rl.data.manifests import (
+    FileReference,
+    SFTReview,
+    build_manifest,
+    extract_sft_decisions,
+    verify_manifest,
+)
 
 
 def write_rows(path, rows):
@@ -103,6 +109,86 @@ def test_sft_manifest_counts_and_explicit_provenance(tmp_path):
         manifest.decision_count,
         manifest.valid_main_tokens,
     ) == (1, 1, 1, 1)
+
+
+def test_extract_sft_preserves_original_events_and_reviewed_labels(tmp_path):
+    _, decision, _ = fixture(tmp_path)
+    source = tmp_path / "events.jsonl"
+    original = source.read_bytes()
+    rows = extract_sft_decisions(
+        tmp_path,
+        source.name,
+        reviews={"main-0": SFTReview(acceptance="accepted", reason="fixture checked")},
+        split="train",
+        provenance="synthetic",
+    )
+    assert rows == [decision]
+    assert source.read_bytes() == original
+    with pytest.raises(ValueError, match="explicit review"):
+        extract_sft_decisions(
+            tmp_path, source.name, reviews={}, split="train", provenance="synthetic"
+        )
+    with pytest.raises(ValueError, match="exactly"):
+        extract_sft_decisions(
+            tmp_path,
+            source.name,
+            reviews={
+                key: SFTReview(acceptance="rejected", reason="review") for key in ("main-0", "fake")
+            },
+            split="train",
+            provenance="synthetic",
+        )
+
+
+@pytest.mark.parametrize(
+    "missing", ["teacher_model_id", "teacher_revision", "tokenizer_revision", "main_generation"]
+)
+def test_extract_sft_cannot_invent_teacher_or_native_generation(tmp_path, missing):
+    _, _, event = fixture(tmp_path)
+    del event["payload"][missing]
+    write_rows(tmp_path / "events.jsonl", [event])
+    with pytest.raises(ValueError):
+        extract_sft_decisions(
+            tmp_path,
+            "events.jsonl",
+            reviews={"main-0": SFTReview(acceptance="accepted", reason="review")},
+            split="train",
+            provenance="synthetic",
+        )
+
+
+@pytest.mark.parametrize(
+    "asset,execution,valid",
+    [
+        ("synthetic", True, True),
+        ("synthetic", False, True),
+        ("real", False, True),
+        ("real", True, False),
+    ],
+)
+def test_asset_origin_and_execution_mock_status_are_distinct(tmp_path, asset, execution, valid):
+    path, decision, event = fixture(tmp_path)
+    task_path = tmp_path / "tasks.manifest.json"
+    task_manifest = json.loads(task_path.read_bytes())
+    task_manifest["provenance"] = asset
+    task_path.write_text(json.dumps(task_manifest))
+    event["payload"]["synthetic"] = execution
+    write_rows(tmp_path / "events.jsonl", [event])
+    decision["provenance"] = asset
+    decision["event_sha256"] = hashlib.sha256((tmp_path / "events.jsonl").read_bytes()).hexdigest()
+    write_rows(tmp_path / "sft.jsonl", [decision])
+    manifest = json.loads(path.read_bytes())
+    manifest["provenance"] = asset
+    manifest["task_manifest"]["sha256"] = hashlib.sha256(task_path.read_bytes()).hexdigest()
+    manifest["files"][0]["sha256"] = hashlib.sha256(
+        (tmp_path / "sft.jsonl").read_bytes()
+    ).hexdigest()
+    path.write_text(json.dumps(manifest))
+    if valid:
+        assert verify_manifest(path, allow_synthetic=True).provenance == asset
+    else:
+        with pytest.raises(ValueError, match="provenance"):
+            verify_manifest(path, allow_synthetic=True)
 
 
 @pytest.mark.parametrize(
@@ -310,6 +396,33 @@ def test_grpo_accepts_host_group_and_rejects_duplicate_episode_evidence(tmp_path
         else:
             with pytest.raises(ValueError, match="uniquely"):
                 verify_manifest(path, allow_synthetic=True)
+
+
+def test_synthetic_grpo_task_accepts_real_sampling_but_keeps_event_consistency(tmp_path):
+    path, payload, rows, _ = grpo_fixture(tmp_path)
+    for row in rows:
+        source = tmp_path / row["event_file"]
+        events = [json.loads(line) for line in source.read_text().splitlines()]
+        for event in events:
+            if "synthetic" in event:
+                event["synthetic"] = False
+        write_rows(source, events)
+        row["event_sha256"] = hashlib.sha256(source.read_bytes()).hexdigest()
+    write_rows(payload, rows)
+    manifest = json.loads(path.read_bytes())
+    manifest["files"][0]["sha256"] = hashlib.sha256(payload.read_bytes()).hexdigest()
+    path.write_text(json.dumps(manifest))
+    assert verify_manifest(path, allow_synthetic=True).provenance == "synthetic"
+    source = tmp_path / rows[0]["event_file"]
+    events = [json.loads(line) for line in source.read_text().splitlines()]
+    events[1]["synthetic"] = True
+    write_rows(source, events)
+    rows[0]["event_sha256"] = hashlib.sha256(source.read_bytes()).hexdigest()
+    write_rows(payload, rows)
+    manifest["files"][0]["sha256"] = hashlib.sha256(payload.read_bytes()).hexdigest()
+    path.write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match="provenance"):
+        verify_manifest(path, allow_synthetic=True)
 
 
 def test_task_reference_requires_immutable_content_hash(tmp_path):

@@ -6,6 +6,7 @@ them. GRPO consumers must sample fresh trajectories from their current policy.
 
 import hashlib
 import json
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -47,6 +48,14 @@ class AssetManifest(BaseModel):
     task_manifest: FileReference | None = None
 
 
+class SFTReview(BaseModel):
+    """Host acceptance decision; model identity always comes from the source event."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    acceptance: Literal["accepted", "rejected"]
+    reason: Text
+
+
 def read_rows(path: Path) -> list[dict]:
     rows = []
     for line in path.read_text(encoding="utf-8").splitlines():
@@ -56,6 +65,80 @@ def read_rows(path: Path) -> list[dict]:
         if not isinstance(row, dict):
             raise ValueError("JSONL row must be an object")
         rows.append(row)
+    return rows
+
+
+def _execution_matches_asset(synthetic: object, provenance: str) -> bool:
+    # Synthetic tasks may use an actual local model. Real assets cannot hide mocks.
+    return type(synthetic) is bool and (provenance == "synthetic" or not synthetic)
+
+
+def extract_sft_decisions(
+    directory: Path,
+    event_file: str,
+    *,
+    reviews: Mapping[str, SFTReview],
+    split: Literal["train", "dev", "test", "smoke"],
+    provenance: Literal["synthetic", "real"],
+) -> list[dict]:
+    """Extract native Main sequences without changing or reconstructing source events.
+
+    Every Main action needs an explicit host review. Missing native generation or
+    registered Teacher/tokenizer identity cannot be repaired by this exporter.
+    Paths in returned rows are relative to ``directory``, where JSONL is saved.
+    """
+    if split not in {"train", "dev", "test", "smoke"} or provenance not in {"synthetic", "real"}:
+        raise ValueError("unknown SFT split or asset provenance")
+    base = _checked(Path(directory).absolute())
+    relative = _relative(event_file)
+    source = _checked(base / relative)
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    rows, seen = [], set()
+    for event in read_rows(source):
+        payload = event.get("payload", event)
+        if event.get("kind") != "action" or payload.get("role") != "main":
+            continue
+        event_id = event.get("event_id")
+        if not isinstance(event_id, str) or not event_id or event_id in seen:
+            raise ValueError("unique Main action IDs required")
+        seen.add(event_id)
+        if event_id not in reviews:
+            raise ValueError("every Main action requires an explicit review")
+        review = SFTReview.model_validate(reviews[event_id])
+        generation = payload.get("main_generation")
+        if not isinstance(generation, dict):
+            raise ValueError("native Main generation required for SFT export")
+        row = {
+            "schema_version": 1,
+            "task_id": payload.get("task_id"),
+            "episode_id": event.get("episode_id"),
+            "split": split,
+            "role": "main",
+            "event_file": relative,
+            "event_sha256": digest,
+            "event_id": event_id,
+            "acceptance": review.acceptance,
+            "acceptance_reason": review.reason,
+            "provenance": provenance,
+            **{
+                key: payload.get(key)
+                for key in (
+                    "teacher_model_id",
+                    "teacher_revision",
+                    "tokenizer_revision",
+                    "policy_version",
+                )
+            },
+            **{
+                key: generation.get(key)
+                for key in ("main_step", "input_ids", "generated_ids", "loss_mask")
+            },
+        }
+        _verify_sft_event(row, base, provenance)
+        rows.append(row)
+    if not rows or set(reviews) != seen:
+        raise ValueError("reviews must exactly identify the recorded Main actions")
+    _counts("sft", rows, split)
     return rows
 
 
@@ -266,7 +349,7 @@ def _verify_grpo_events(row: dict, base: Path, provenance: str) -> str:
     start = starts[0]
     if (
         start.get("env_seed") != trajectory.env_seed
-        or start.get("synthetic") is not (provenance == "synthetic")
+        or not _execution_matches_asset(start.get("synthetic"), provenance)
         or start.get("task_id") != trajectory.episode.task_id
         or start.get("policy_version") != trajectory.episode.policy_version
         or start.get("initial_hash") != trajectory.initial_snapshot
@@ -308,7 +391,8 @@ def _verify_grpo_events(row: dict, base: Path, provenance: str) -> str:
         if (
             payload.get("task_id") != trajectory.episode.task_id
             or payload.get("policy_version") != trajectory.episode.policy_version
-            or payload.get("synthetic") is not (provenance == "synthetic")
+            or payload.get("synthetic") is not start.get("synthetic")
+            or not _execution_matches_asset(payload.get("synthetic"), provenance)
             or payload.get("initial_hash") != trajectory.initial_snapshot
             or payload.get("group_id") != trajectory.episode.group_id
         ):
@@ -363,7 +447,7 @@ def _verify_sft_event(row: dict, base: Path, provenance: str) -> None:
     if (
         event.get("episode_id", payload.get("episode_id")) != row["episode_id"]
         or payload.get("task_id") != row["task_id"]
-        or payload.get("synthetic") is not (provenance == "synthetic")
+        or not _execution_matches_asset(payload.get("synthetic"), provenance)
         or payload.get("teacher_model_id") != row["teacher_model_id"]
         or payload.get("teacher_revision") != row["teacher_revision"]
         or payload.get("tokenizer_revision") != row.get("tokenizer_revision")

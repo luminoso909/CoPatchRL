@@ -45,6 +45,8 @@
 - `execution.fixtures.load_repository_suite(path)`：仅加载公开测试。字段为 `suite_id/task_id/tests/tests_hash/nodeids/image_id`，`tests` 中每项为 `path/content`；校验公开目录、固定镜像和测试文件 hash。
 - `data.manifests.build_manifest` 计算清单；`verify_manifest(path, expected_kind=..., allow_synthetic=False)` 校验。SFT/GRPO 必须引用 `task_manifest={path,sha256}`；任务清单用任务文件路径时还需 `task_sha256`，防止引用内容在注册后漂移。
 - SFT JSONL 行包含 Main 原生序列、Teacher、policy/tokenizer revision、`event_file/event_sha256/event_id`、`acceptance/acceptance_reason/provenance`；这些身份字段与原事件逐项一致。
+- `extract_sft_decisions(directory, event_file, reviews={event_id: SFTReview(...)}, split=..., provenance=...)` 从 B 原始 Main action 提取上述字段；每条动作必须有明确接受/拒绝与原因，不能由审核者覆盖模型身份、重写事件或补造 token。Local Teacher 记录实际已登记的模型/tokenizer 身份；当前 HTTP 客户端不提供原生生成 token，不支持可训练 SFT 导出。在线 Teacher 为可选路径，Local Teacher 与目标 Main 的 tokenizer 兼容性留给资产 Gate。
+- 资产 `provenance` 与事件 `synthetic` 含义不同：手写任务资产始终标为 synthetic，但可由真实本地模型采样（事件 synthetic=false）。real 资产拒绝 Mock 事件。接受前一种组合不会把手写任务、随机小模型或机制测试宣称为正式实验。
 - GRPO JSONL 行为 `{trajectory, provenance, event_file, event_sha256, host_record_file, host_record_sha256}`，不作为离线 GRPO 更新输入。宿主记录可为评分后单个 EpisodeRecord，或 A 现有 `groups/<attempt>.json`（从 `attempts[].episode` 按 episode_id 唯一定位）；整个文件 hash 固定后完整比较 EpisodeRecord。B 的 episode_end 尚无 grade/reward，故仅用它核对终局非评分字段，不能要求 B 伪造评分事实。
 - `Runner` 可接 `attempt_harness(condition, task, seed, Attempt)`。B 配置桥使用该入口确保重试的新工作区身份；旧三参数 harness API 保留兼容。
 - `Outcome` / journal 记录宿主测得的 `initial_pass/public_pass/telemetry`，未知均保留 null。评分结果与候选报告分开。
@@ -76,6 +78,8 @@ runtime = "local-runtime.toml"
 开发与单元测试只使用手写 fixture/合成事件；Docker 实际执行候选。没有下载正式模型、数据或正式任务镜像，也没有发送付费 API 请求。
 
 本轮 C 独立目录实际结果：最后非 Docker 回归为 **304 passed / 46 skipped**，Ruff 检查与格式检查通过；前一轮 Docker 全量为 **338 passed**（43.21 秒）。其后新增了 12 项输出/追溯/并发边界回归，并修正非法候选输出分类；最新三方代码的 Docker 总复验由 A 统一执行，因此不把 338 的中间结果冒称为最终组合结果。
+
+补齐实际 B→SFT 提取及资产/采样 provenance 区分后，C 独立非 Docker 回归更新为 **314 passed / 46 skipped**，Ruff 与格式检查通过；真实 Local action→提取接口的联合测试由 B 保存并在组合代码上验证。
 
 ```bash
 uv sync --locked

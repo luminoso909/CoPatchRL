@@ -1,5 +1,7 @@
 # Stage 1 · C 交接
 
+本轮最终三方组合验收已通过：**711 passed / 0 failed / 0 skipped**（全部 Docker 开关开启）；锁文件、Ruff 和格式检查通过。C 受测代码为 `52d780d21ea2a1240f0a21e492bb07becade5242`，后续本交接结果提交只修改文档。三方审查矩阵、环境与复现命令见 [完整性审查](https://github.com/luminoso909/CoPatch-RL/blob/stage1/a-training/docs/handoffs/stage1_completeness_review.md)。最终线上 head 见替代 PR #5；原 `2acd611` 与作者历史完整保留，尚未合并 main 或发布 Stage Gate。
+
 | 字段 | 当前记录 |
 | --- | --- |
 | stage / owner | Stage 1 / C（execution / data / evaluation） |
@@ -77,7 +79,7 @@ runtime = "local-runtime.toml"
 
 开发与单元测试只使用手写 fixture/合成事件；Docker 实际执行候选。没有下载正式模型、数据或正式任务镜像，也没有发送付费 API 请求。
 
-本轮 C 独立目录实际结果：最后非 Docker 回归为 **304 passed / 46 skipped**，Ruff 检查与格式检查通过；前一轮 Docker 全量为 **338 passed**（43.21 秒）。其后新增了 12 项输出/追溯/并发边界回归，并修正非法候选输出分类；最新三方代码的 Docker 总复验由 A 统一执行，因此不把 338 的中间结果冒称为最终组合结果。
+本轮 C 独立目录最终非 Docker 回归为 **314 passed / 46 skipped**，Ruff 检查与格式检查通过；中间一次 Docker 全量为 **338 passed**（43.21 秒）。随后补充的输出分类、追溯、并发和 Teacher 原始事件提取修复，均由最终三方 **711 passed / 0 skipped** 的完整 Docker 验收覆盖；338 仅是中间结果。
 
 补齐实际 B→SFT 提取及资产/采样 provenance 区分后，C 独立非 Docker 回归更新为 **314 passed / 46 skipped**，Ruff 与格式检查通过；真实 Local action→提取接口的联合测试由 B 保存并在组合代码上验证。
 

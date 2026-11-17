@@ -177,3 +177,11 @@ def test_copatch_verifies_local_assets(
     (registry.root / "models/main/config.json").write_text("changed")
     assert copatch_main(args) == 1
     assert "SHA-256 mismatch" in capsys.readouterr().err
+
+
+def test_copatch_training_help_is_available_without_loading_a_model(capsys) -> None:
+    with pytest.raises(SystemExit) as error:
+        copatch_main(["train", "--help"])
+    assert error.value.code == 0
+    output = capsys.readouterr().out
+    assert "--stage" in output and "--config" in output and "--resume" in output

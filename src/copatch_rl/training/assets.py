@@ -21,6 +21,7 @@ For example, compute a digest from an explicitly chosen local file or directory:
 
 import argparse
 import hashlib
+import json
 import os
 import re
 import stat
@@ -282,7 +283,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 def copatch_main(argv: Sequence[str] | None = None) -> int:
-    """Use the application CLI when installed, with standalone asset verification."""
+    """Use B's CLI when installed, retaining A's standalone assets/train commands."""
     try:
         from copatch_rl.app.cli import main as app_main
     except ModuleNotFoundError as error:
@@ -296,4 +297,19 @@ def copatch_main(argv: Sequence[str] | None = None) -> int:
     assets = commands.add_parser("assets", help="Check registered local assets")
     subcommands = assets.add_subparsers(dest="asset_command", required=True)
     add_verify_arguments(subcommands.add_parser("verify", help="Check revisions and digests"))
-    return verify_command(parser.parse_args(argv))
+    train = commands.add_parser("train", help="Train a Main adapter from verified local inputs")
+    train.add_argument("--stage", choices=("sft", "grpo"), required=True)
+    train.add_argument("--config", type=Path, required=True)
+    train.add_argument("--resume", action="store_true")
+    args = parser.parse_args(argv)
+    if args.command == "assets":
+        return verify_command(args)
+    try:
+        from copatch_rl.training.runner import run_training
+
+        result = run_training(args.config, stage=args.stage, resume=args.resume)
+        print(json.dumps(result, ensure_ascii=False, allow_nan=False))
+        return 0
+    except (Exception, KeyboardInterrupt) as error:
+        print(json.dumps({"error": type(error).__name__}), file=sys.stderr)
+        return 2

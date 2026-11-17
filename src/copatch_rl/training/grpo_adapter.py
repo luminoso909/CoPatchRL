@@ -1,6 +1,7 @@
 """GRPO updates over the exact per-turn Main sampling prefixes."""
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import torch
@@ -183,6 +184,7 @@ def sample_and_update(
     *,
     settings: GRPOSettings,
     group_id: str | None = None,
+    before_update: Callable[[RolloutGroup], None] | None = None,
 ) -> GRPOStep:
     """Collect all episodes before touching the shared Main adapter weights."""
     validate_optimizer(model, optimizer)
@@ -193,6 +195,8 @@ def sample_and_update(
         group_size=settings.group_size,
         max_infra_retries=settings.max_infra_retries,
     )
+    if before_update is not None:
+        before_update(group)
     for trace in group.trajectories:
         for turn in trace.main_generations:
             if _temperature(turn) != settings.temperature:

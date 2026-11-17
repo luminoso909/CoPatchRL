@@ -40,6 +40,22 @@ def _strings(value: object) -> list[str]:
     return value
 
 
+def _description_code_review(description: str, review: object) -> dict[str, str] | None:
+    """Allow public code fences only with a host review bound to the exact UTF-8 text."""
+    if review is None and "```" not in description:
+        return None
+    if not isinstance(review, Mapping):
+        raise ValueError("description code requires hash-bound trusted review")
+    expected = "sha256:" + hashlib.sha256(description.encode("utf-8")).hexdigest()
+    if review.get("description_sha256") != expected:
+        raise ValueError("description code review hash mismatch")
+    return {
+        "description_sha256": expected,
+        "reviewer": _text(review, "reviewer"),
+        "reason": _text(review, "reason"),
+    }
+
+
 def ingest(
     source: str,
     rows: Sequence[Mapping],
@@ -102,8 +118,9 @@ def ingest(
                 raise ValueError("patch direction conflicts with source")
         if host.get("description_reviewed") is not True:
             raise ValueError("description requires trusted review")
+        code_review = _description_code_review(description, host.get("description_code_review"))
         if re.search(
-            r"diff --git|@@ |```|reference (?:answer|implementation)|参考(?:答案|实现)|答案[:：]",
+            r"diff --git|@@ |reference (?:answer|implementation)|参考(?:答案|实现)|答案[:：]",
             description,
             re.I,
         ):
@@ -187,6 +204,8 @@ def ingest(
             },
             "raw_hash": "sha256:" + hashlib.sha256(_bytes(dict(row))).hexdigest(),
         }
+        if code_review is not None:
+            private["description_code_review"] = code_review
         records.append((spec, public, private))
     records.sort(key=lambda item: item[0].task_id)
     return Ingested(

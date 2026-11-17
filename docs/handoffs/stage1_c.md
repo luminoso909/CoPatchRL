@@ -91,3 +91,22 @@ COPATCH_DOCKER_TESTS=1 uv run pytest -q
 ```
 
 需要本机已有 `python:3.11-slim` 和 `copatch-public-pytest:dev` 开发镜像，后者为 linux/amd64。三方完整集成还需 A 的 train 依赖、B 的 Docker 开关及不可变镜像 ID，统一命令由 A 的复验报告给出。正式模型能力、正式数据质量和真实模型训练效果不由本轮测试证明。
+
+## 五、合并后资产 Gate：公开题面代码围栏修复
+
+本补丁基于三方 PR 已合并的 `c6e4bfc71c42599ecad5eb6af1de5ab6bf4d0782`，修复 SWE-smith 公开题面包含缺陷代码围栏时仍被无条件拒绝的问题。上文是此前开发交接的历史记录；本节不代表资产 Gate 已通过。
+
+| 字段 | 本次记录 |
+| --- | --- |
+| stage / owner / branch | Stage 1 资产 Gate 阻塞修复 / C / `codex/stage1-c-public-description` |
+| base_commit / final_commit | 基线 `c6e4bfc71c42599ecad5eb6af1de5ab6bf4d0782`；最终提交为包含本节的独立修复提交，可用该分支 `git log -1 --format=%H` 复核 |
+| summary / changed_files | 仅修改 `data/ingest.py`、`data/validate.py`、`tests/test_data_ingest.py`、`tests/test_data_validate.py` 与本交接；公共契约不变 |
+| tests_passed / evidence_paths | 定向回归 **66 passed / 5 skipped**；全部 `test_data_*` **124 passed / 5 skipped**；非 Docker 全量 **633 passed / 60 skipped**；`ruff check src tests` 与 `ruff format --check src tests` 通过。用例证据见上述两份测试文件 |
+| risks | 本轮使用手写缺陷/修复/测试 fixture 与 Fake runner；未下载资产、未运行 Docker/GPU，真实 SWE-smith 资产与完整 Gate 由 A 继续验证 |
+
+- [x] 宿主原有 `description_reviewed=True` 仍必需；含代码围栏的题面另需 `description_code_review={description_sha256, reviewer, reason}`。哈希格式为 `sha256:<原题面 UTF-8 SHA-256>`，reviewer 与 reason 必须为非空字符串。
+- [x] 审查记录只保存到 `private_index` 顶层，公开任务描述逐字保留，审查身份/原因不进入 `public_view` 或公开 Manifest。`validate` 重验同一记录，并核对原始题面与任务描述相同；缺记录、错哈希、空字段、旧审查后的改字或移除围栏均拒绝。
+- [x] 审查仅允许公共代码围栏，不覆盖 diff、参考答案标记、已知答案/补丁、完整参考实现或测试泄漏的硬拒绝。新增回归覆盖公开缺陷代码、审查失效及有效审查仍不能放行参考实现/测试。
+- [ ] A 在真实资产 Gate 中填写人工/宿主审查记录，按原题面重新运行数据 QA；本补丁不改写正式题面，也不授予 `stage1-accepted`。
+
+本次命令使用现有 C 虚拟环境：`UV_CACHE_DIR=<可写临时目录> uv run --no-sync pytest -q`，数据定向命令追加相应 `tests/test_data_*.py`，Ruff 同样经 `uv run --no-sync` 执行。已确认 import 指向本 C 副本源码。普通 `uv run` 被默认缓存写权限阻断，新离线缓存又缺少构建依赖，故没有重新同步依赖。首次沙箱内全量测试为 621 passed、60 skipped、6 failed、6 errors，失败均因本机回环端口绑定被禁止；获环境许可后原样重跑为上述 633 passed。所有通过命令退出码为 0，未将跳过的 Docker/可选依赖测试记为通过。

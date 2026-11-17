@@ -6,6 +6,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 from copatch_rl.contracts import TaskSpec
+from copatch_rl.data.ingest import _description_code_review
 from copatch_rl.execution.repository_tests import RepositorySuite, parse_report, prepare
 from copatch_rl.execution.sandbox import ExecutionResult, Limits, run_python
 from copatch_rl.execution.workspace import Snapshot, _hash, _manifest
@@ -130,8 +131,18 @@ def validate(
         for _, data in assets.snapshots[assets.reference_id].files
     )
     description = task.description
+    try:
+        code_review = _description_code_review(description, record.get("description_code_review"))
+    except ValueError:
+        return reject("DESCRIPTION_REVIEW_INVALID")
+    if code_review is not None:
+        field = {"mbpp": "text", "mbppplus": "prompt"}.get(
+            record.get("source"), "problem_statement"
+        )
+        if raw.get(field) != description:
+            return reject("DESCRIPTION_REVIEW_INVALID")
     if re.search(
-        r"diff --git|@@ |```|reference (?:answer|implementation)|参考(?:答案|实现)",
+        r"diff --git|@@ |reference (?:answer|implementation)|参考(?:答案|实现)",
         description,
         re.I,
     ) or any(isinstance(s, str) and s.strip() and s.strip() in description for s in secret):

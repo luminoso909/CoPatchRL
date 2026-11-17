@@ -1,0 +1,30 @@
+{
+  "stage": "stage1-preflight",
+  "measurement": "real_http_sub_protocol_probe",
+  "endpoint": "https://api.deepseek.com/chat/completions",
+  "requested_model": "deepseek-flash",
+  "maximum_output_tokens": 192,
+  "maximum_attempts": 1,
+  "status": "passed",
+  "response": {
+    "requested_model": "deepseek-flash",
+    "returned_model": "deepseek-flash",
+    "model_revision": null,
+    "text": "Test it with known values: `assert add(2, 3) == 5`.",
+    "raw_tool_call": null,
+    "action": null,
+    "stop_reason": "stop",
+    "usage": {
+      "input_tokens": 50,
+      "output_tokens": 89
+    },
+    "elapsed_ms": 889,
+    "main_generation": null
+  },
+  "provider": {
+    "request_id": "47600616-cac4-4b0e-a885-2e5ebbf63de8",
+    "attempt_count": 1,
+    "usage_unknown": false,
+    "uncertain_prior_attempts": 0
+  }
+}

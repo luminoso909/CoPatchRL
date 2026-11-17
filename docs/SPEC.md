@@ -4,7 +4,7 @@
 
 在 Python 函数题和仓库级修复任务中验证 **动态编排是否因强化学习而改善**。Main 根据公开任务、候选代码、工具反馈和预算选择委派、测试、修复或提交。Planner、Coder、Reviewer 的调用由 Main 决定，固定流程用于评测对照。
 
-系统交付 Python 应用、Main LoRA 的 SFT → GRPO 训练、独立评测和复现材料。正式 Main 目标为 Qwen 4B，具体仓库、变体与 revision 待选。Local 使用本地冻结 Sub-Agent 承担主训练和评测。三个角色可以共享 Sub 权重实例，各自使用独立 Prompt、Context、Session 和 KV 缓存。Hybrid 使用同一个 Main 和在线 Sub-Agent，承担应用演示及独立迁移评测。通用桌面操作、联合训练 Sub-Agent、长期记忆和分布式 RL 超出本期范围。
+系统交付 Python 应用、Main LoRA 的 SFT → GRPO 训练、独立评测和复现材料。Main 已选定 Qwen3-4B-Instruct-2507，Local Frozen Sub 已选定 Qwen2.5-Coder-1.5B-Instruct；固定 revision、哈希和实测限制见[资产登记](ASSET_REGISTRY.md)。Local 使用本地冻结 Sub-Agent 承担主训练和评测。三个角色可以共享 Sub 权重实例，各自使用独立 Prompt、Context、Session 和 KV 缓存。Hybrid 使用同一个 Main 和在线 Sub-Agent，承担应用演示及独立迁移评测。通用桌面操作、联合训练 Sub-Agent、长期记忆和分布式 RL 超出本期范围。
 
 函数层使用 MBPP 的 Train/Dev 划分与 MBPP+ 的去重保留子集。仓库层使用 SWE-smith 按仓库族划分的任务，SWE-Gym 通过来源、许可和环境审核后才接入。12 道自建小工程题单列为探索结果。
 

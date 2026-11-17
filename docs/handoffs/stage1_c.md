@@ -1,5 +1,7 @@
 # Stage 1 · C 交接
 
+> 下文保留该成员 PR 交付时的历史状态。三个 PR 已合并；合并后的资产、真实接口、最终 743 项测试与设备限制以 [Stage 1 Gate](stage1_gate.md) 为准。
+
 本轮最终三方组合验收已通过：**711 passed / 0 failed / 0 skipped**（全部 Docker 开关开启）；锁文件、Ruff 和格式检查通过。C 受测代码为 `52d780d21ea2a1240f0a21e492bb07becade5242`，后续本交接结果提交只修改文档。三方审查矩阵、环境与复现命令见 [完整性审查](https://github.com/luminoso909/CoPatch-RL/blob/stage1/a-training/docs/handoffs/stage1_completeness_review.md)。最终线上 head 见替代 PR #5；原 `2acd611` 与作者历史完整保留，尚未合并 main 或发布 Stage Gate。
 
 | 字段 | 当前记录 |
@@ -107,6 +109,6 @@ COPATCH_DOCKER_TESTS=1 uv run pytest -q
 - [x] 宿主原有 `description_reviewed=True` 仍必需；含代码围栏的题面另需 `description_code_review={description_sha256, reviewer, reason}`。哈希格式为 `sha256:<原题面 UTF-8 SHA-256>`，reviewer 与 reason 必须为非空字符串。
 - [x] 审查记录只保存到 `private_index` 顶层，公开任务描述逐字保留，审查身份/原因不进入 `public_view` 或公开 Manifest。`validate` 重验同一记录，并核对原始题面与任务描述相同；缺记录、错哈希、空字段、旧审查后的改字或移除围栏均拒绝。
 - [x] 审查仅允许公共代码围栏，不覆盖 diff、参考答案标记、已知答案/补丁、完整参考实现或测试泄漏的硬拒绝。新增回归覆盖公开缺陷代码、审查失效及有效审查仍不能放行参考实现/测试。
-- [ ] A 在真实资产 Gate 中填写人工/宿主审查记录，按原题面重新运行数据 QA；本补丁不改写正式题面，也不授予 `stage1-accepted`。
+- [x] A 已按原题面填写哈希审查记录，真实 SWE-smith 三状态 Docker QA 返回 accept；见 [Gate 证据](../evidence/stage1/data_summary.json)。本补丁自身不改写正式题面或单独授予标签。
 
 本次命令使用现有 C 虚拟环境：`UV_CACHE_DIR=<可写临时目录> uv run --no-sync pytest -q`，数据定向命令追加相应 `tests/test_data_*.py`，Ruff 同样经 `uv run --no-sync` 执行。已确认 import 指向本 C 副本源码。普通 `uv run` 被默认缓存写权限阻断，新离线缓存又缺少构建依赖，故没有重新同步依赖。首次沙箱内全量测试为 621 passed、60 skipped、6 failed、6 errors，失败均因本机回环端口绑定被禁止；获环境许可后原样重跑为上述 633 passed。所有通过命令退出码为 0，未将跳过的 Docker/可选依赖测试记为通过。

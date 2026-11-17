@@ -1,0 +1,23 @@
+{
+  "scope": "fixed_run2_tokens_counterfactual_fp32_policy_not_a_new_rollout",
+  "device": "cpu",
+  "dtype": "float32",
+  "attention_implementation": "sdpa",
+  "generated_index": 16,
+  "atol": 0.001,
+  "temperature": 0.7,
+  "bf16_recorded_old_logprob": -1.64418363571167,
+  "fp32_prefix_no_grad_logprob": -1.5308774709701538,
+  "fp32_full_grad_logprob": -1.530829668045044,
+  "fp32_prefix_vs_full_absolute_error": 4.780292510986328e-05,
+  "same_policy_passed": true,
+  "finite_gradients": true,
+  "nonzero_gradient_tensors": 72,
+  "frozen_with_gradient": [],
+  "optimizer_steps": 0,
+  "prefix_forward_seconds": 74.88111745804781,
+  "full_forward_seconds": 65.24172741599614,
+  "backward_seconds": 25.071407833020203,
+  "total_seconds": 175.0095809159684,
+  "peak_rss_bytes": 9384542208
+}

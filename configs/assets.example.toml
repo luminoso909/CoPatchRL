@@ -1,18 +1,18 @@
-# V2.1 Bootstrap 模板。实际资产通过 COPATCH_ASSETS_ROOT 与相对路径定位。
-# 空值待资产预检填写。正式运行需要已核验的来源、revision 与校验和。
+# Stage 1 已核验资产；实际位置由 Git 外的 COPATCH_ASSETS_ROOT 指定。
+# 数据项仅为受控单行小样，不代表完整 Train/Dev/Held-out 数据集。
 [assets.main_qwen]
 logical_path = "models/main_qwen"
 model_family = "Qwen"
 parameter_target = "4B"
-model_id = ""
-revision = ""
-checksum = ""
+model_id = "Qwen/Qwen3-4B-Instruct-2507"
+revision = "cdbee75f17c01a7cc42f958dc650907174af0554"
+checksum = "0d4e207e73f80935be04a13a57819764d0c4b6913675c2b53243b9ef10527c4c"
 
 [assets.frozen_sub]
 logical_path = "models/frozen_sub"
-model_id = ""
-revision = ""
-checksum = ""
+model_id = "Qwen/Qwen2.5-Coder-1.5B-Instruct"
+revision = "2e1fd397ee46e1388853d2af2c993145b0f1098a"
+checksum = "16b754d0a555ce96237433272b7cef9ce370f22b8fa7e2bf7a794286ac06ccc5"
 
 # 本地角色可共享权重，Prompt、Context、Session 和 KV 缓存分别管理。
 [local.role_assets]
@@ -21,23 +21,24 @@ planner = "frozen_sub"
 coder = "frozen_sub"
 reviewer = "frozen_sub"
 
-[assets.mbpp]
+[assets.mbpp_preflight]
 source = "google-research-datasets/mbpp"
-logical_path = "datasets/raw/mbpp"
-revision = ""
-checksum = ""
+logical_path = "preflight/stage1-data-20261117/raw/mbpp-602.json"
+revision = "4bb6404fdc6cacfda99d4ac4205087b89d32030c"
+checksum = "cd4e7ef8322b3850094297d77e32e26ae765bf2388f3e355f444d9185fa4b840"
 
 [assets.mbpp_plus]
 source = "evalplus/mbppplus"
 logical_path = "datasets/raw/mbppplus"
-revision = ""
+revision = "b2d74c91837c3f2a20c1299ae98133cbe7cfa077"
 checksum = ""
+enabled = false
 
-[assets.swe_smith]
+[assets.swe_smith_preflight]
 source = "SWE-bench/SWE-smith-py"
-logical_path = "datasets/raw/swe_smith"
-revision = ""
-checksum = ""
+logical_path = "preflight/stage1-data-20261117/raw/swesmith-row45500.json"
+revision = "77cab9055d42ab4a5c25c89a8f937096db13558e"
+checksum = "20edae90e5ab51a37b6373d9756fe1c40b40a4e609c665d1d34776a9cd6c452f"
 
 [assets.swe_gym]
 source = "SWE-Gym/SWE-Gym"
@@ -45,8 +46,3 @@ logical_path = "datasets/raw/swe_gym"
 revision = ""
 checksum = ""
 enabled = false
-
-[assets.coding_preflight]
-logical_path = "datasets/raw/preflight"
-revision = ""
-checksum = ""

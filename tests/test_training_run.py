@@ -2,6 +2,9 @@
 
 import hashlib
 import json
+import os
+import shutil
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -92,7 +95,14 @@ DECISIONS = [
     SFTDecision((1, 3), (6,), (True,)),
     SFTDecision((1, 8), (9, 10), (True, True)),
 ]
-IDENTITY = {"stage": "sft", "config_sha256": "fixture-config"}
+IDENTITY = {
+    "stage": "sft",
+    "config_sha256": "fixture-config",
+    "base_model": "fixture/tiny",
+    "base_revision": "r1",
+    "base_sha256": "a" * 64,
+    "lora_sha256": "b" * 64,
+}
 
 
 def test_sft_run_resumes_exact_update_and_preserves_interrupted_evidence(tmp_path, monkeypatch):
@@ -126,6 +136,9 @@ def test_sft_run_resumes_exact_update_and_preserves_interrupted_evidence(tmp_pat
     assert actual["optimizer_updates"] == expected["optimizer_updates"] == 3
     assert actual["cursor"] == 6
     assert Path(actual["adapter"], "adapter_model.safetensors").is_file()
+    lineage = runner.load_lineage(Path(actual["adapter"]))
+    assert lineage.stage == "sft" and lineage.source_sft_adapter_sha256 is None
+    assert lineage.checkpoint_sha256 == runner._digest(Path(actual["checkpoint"]))
     for left, right in zip(models[-1].parameters(), expected_model.parameters(), strict=True):
         torch.testing.assert_close(left, right, rtol=0, atol=0)
     for name, parameter in models[-1].base_model.model.named_parameters():
@@ -220,6 +233,14 @@ def test_sft_input_rejects_duplicate_decisions_and_mixed_episode_policies(tmp_pa
         )
 
 
+def test_sft_retains_audit_rows_but_only_trains_accepted_decisions(tmp_path):
+    rows = [(tmp_path, _decision()), (tmp_path, _decision(main_step=1, acceptance="rejected"))]
+    assert len(runner._sft_rows(rows, "revision")) == 1
+    assert len(rows) == 2 and rows[1][1]["acceptance"] == "rejected"
+    with pytest.raises(ValueError, match="no accepted"):
+        runner._sft_rows(rows[1:], "revision")
+
+
 def test_shuffle_resume_cursor_is_deterministic_across_epochs():
     whole = runner._batch_indices(7, 23, 0, 41, True)
     assert whole == (
@@ -238,13 +259,7 @@ def test_grpo_job_keeps_groups_failures_unknown_costs_and_fresh_sft_optimizer(
 ):
     models, _ = _prepare(monkeypatch)
     settings = _settings()
-    sft_identity = {
-        **IDENTITY,
-        "base_model": "fixture/tiny",
-        "base_revision": "r1",
-        "base_sha256": "fixture-base",
-        "lora_sha256": "fixture-lora",
-    }
+    sft_identity = dict(IDENTITY)
     sft_run = _run(tmp_path / "sft")
     runner._execute(sft_run, settings, sft_identity, "synthetic", DECISIONS, [], False)
     source_adapter = [
@@ -365,6 +380,12 @@ def test_grpo_job_keeps_groups_failures_unknown_costs_and_fresh_sft_optimizer(
     )
     assert summary["optimizer_updates"] == updates
     assert summary["completed_steps"] == 2
+    lineage = runner.load_lineage(Path(summary["adapter"]))
+    assert lineage.stage == "grpo"
+    assert lineage.source_sft_adapter_sha256 == runner.asset_sha256(
+        sft_run.output_dir / "adapter-step-3"
+    )
+    assert lineage.source_sft_checkpoint_sha256 == runner._digest(run.initial_checkpoint)
     count = 16 if mode == "infra" else 12 if mode == "resume-mixed" else 8
     assert summary["known_cost_usd"] == count / 4
     assert summary["unknown_cost_episodes"] == count / 2
@@ -529,11 +550,28 @@ allow_synthetic = true
     return config_path
 
 
-def test_configured_sft_uses_verified_local_files_and_c_manifest(tmp_path, bootstrap_cases):
+@pytest.mark.parametrize("mixed_reviews", [False, True])
+def test_configured_sft_uses_verified_local_files_and_c_manifest(
+    tmp_path, bootstrap_cases, mixed_reviews
+):
     config = _local_fixture_job(tmp_path, bootstrap_cases)
+    if mixed_reviews:
+        path = tmp_path / "decisions.jsonl"
+        rows = [json.loads(line) for line in path.read_text().splitlines()]
+        rows[-1]["acceptance"] = "rejected"
+        rows[-1]["acceptance_reason"] = "test reviewer rejected this decision"
+        path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        manifest_path = tmp_path / "sft.manifest.json"
+        manifest = json.loads(manifest_path.read_text())
+        manifest["files"][0]["sha256"] = runner._digest(path)
+        manifest.update(accepted_decisions=2, rejected_decisions=1, valid_main_tokens=2)
+        manifest_path.write_text(json.dumps(manifest))
     actual = runner.run_training(config, stage="sft")
     assert actual["completed_steps"] == actual["optimizer_updates"] == 2
     assert actual["provenance"] == "synthetic"
+    assert actual["input_counts"]["decision_count"] == 3
+    assert actual["input_counts"]["accepted_decisions"] == 3 - int(mixed_reviews)
+    assert actual["input_counts"]["rejected_decisions"] == int(mixed_reviews)
     assert Path(actual["adapter"], "adapter_model.safetensors").is_file()
     assert runner.run_training(config, stage="sft", resume=True)["cursor"] == 4
     (tmp_path / "events.jsonl").write_text("{}\n")
@@ -549,3 +587,221 @@ def test_configured_training_refuses_synthetic_without_optin(tmp_path, bootstrap
     with pytest.raises(ValueError, match="synthetic"):
         runner.run_training(config, stage="sft")
     assert not (tmp_path / "training").exists()
+
+
+@pytest.mark.parametrize("tamper", ["checkpoint", "weights", "config", "summary"])
+def test_grpo_rejects_sft_export_not_matching_its_checkpoint(tmp_path, monkeypatch, tamper):
+    from safetensors.torch import load_file, save_file
+
+    _prepare(monkeypatch)
+    source = _run(tmp_path / "sft")
+    summary = runner._execute(source, _settings(), IDENTITY, "synthetic", DECISIONS, [], False)
+    adapter = Path(summary["adapter"])
+    lineage_path = adapter / "copatch_lineage.json"
+    lineage = json.loads(lineage_path.read_text())
+    if tamper == "checkpoint":
+        checkpoint = Path(summary["checkpoint"])
+        payload = torch.load(checkpoint, weights_only=True)
+        next(iter(payload["adapter"].values())).add_(1)
+        torch.save(payload, checkpoint)
+    elif tamper == "weights":
+        tensors = load_file(str(adapter / "adapter_model.safetensors"))
+        next(iter(tensors.values())).add_(1)
+        save_file(tensors, str(adapter / "adapter_model.safetensors"))
+        lineage["adapter_weights_sha256"] = runner._digest(adapter / "adapter_model.safetensors")
+    elif tamper == "config":
+        path = adapter / "adapter_config.json"
+        config = json.loads(path.read_text())
+        config["lora_alpha"] += 1
+        path.write_text(json.dumps(config))
+        lineage["adapter_config_sha256"] = runner._digest(path)
+    lineage_path.write_text(json.dumps(lineage))
+    summary["adapter_sha256"] = "0" * 64 if tamper == "summary" else runner.asset_sha256(adapter)
+    (source.output_dir / "summary.json").write_text(json.dumps(summary))
+    run = _run(tmp_path / "grpo", initial_checkpoint=Path(summary["checkpoint"]))
+    with pytest.raises(ValueError, match="SFT"):
+        runner._execute(run, _settings(), {**IDENTITY, "stage": "grpo"}, "synthetic", [], [], False)
+    assert not (run.output_dir / "checkpoint.pt").exists()
+
+
+def test_lineage_rejects_changed_export_and_invalid_source(tmp_path, monkeypatch):
+    _prepare(monkeypatch)
+    source = _run(tmp_path / "sft")
+    summary = runner._execute(source, _settings(), IDENTITY, "synthetic", DECISIONS, [], False)
+    adapter = Path(summary["adapter"])
+    lineage = runner.load_lineage(adapter)
+    with pytest.raises(ValueError, match="SFT source"):
+        runner.AdapterLineage.model_validate({**lineage.model_dump(), "stage": "grpo"})
+    path = adapter / "adapter_config.json"
+    path.write_bytes(path.read_bytes() + b" ")
+    with pytest.raises(ValueError, match="contents differ"):
+        runner.load_lineage(adapter)
+
+
+@pytest.mark.skipif(os.environ.get("COPATCH_DOCKER_TESTS") != "1", reason="real Docker opt-in")
+def test_configured_grpo_samples_four_tiny_episodes_and_verifies_saved_group(
+    tmp_path, monkeypatch, bootstrap_cases
+):
+    """Synthetic task assets, actual tiny forward/sample/logprob and Docker grading.
+
+    A fixed output-logit bias makes the random tiny policy emit the registered
+    one-token submit action. This is mechanism evidence, never model capability.
+    """
+    manifests = pytest.importorskip("copatch_rl.data.manifests")
+    pytest.importorskip("copatch_rl.app.training")
+    from copatch_rl.harness.execution import source_hash
+
+    image = os.environ.get("COPATCH_B_DOCKER_IMAGE")
+    assert image and image.startswith("sha256:"), "requires an existing immutable local image"
+    config = _local_fixture_job(tmp_path, bootstrap_cases)
+    main_dir = tmp_path / "assets" / "main"
+    tokenizer_path = main_dir / "tokenizer.json"
+    tokenizer = json.loads(tokenizer_path.read_text())
+    del tokenizer["model"]["vocab"]["t23"]
+    tokenizer["model"]["vocab"]['{"tool_name":"submit","arguments":{}}'] = 23
+    tokenizer_path.write_text(json.dumps(tokenizer))
+    assets_path = tmp_path / "assets.toml"
+    assets = assets_path.read_text()
+    old_checksum = tomllib.loads(assets)["assets"]["main_qwen"]["checksum"]
+    checksum = runner.asset_sha256(main_dir)
+    assets = assets.replace(old_checksum, checksum).replace("0" * 64, checksum)
+    assets_path.write_text(assets)
+    shutil.copytree(main_dir, tmp_path / "assets" / "unused-sub")
+    sft = runner.run_training(config, stage="sft")
+    initial = tmp_path / "snapshot"
+    initial.mkdir()
+    code = b"def count_positive(values): return sum(value > 0 for value in values)\n"
+    (initial / "solution.py").write_bytes(code)
+    task = TaskSpec.model_validate(bootstrap_cases["task"]).model_copy(
+        update={"split": "train", "initial_snapshot": source_hash({"solution.py": code})}
+    )
+    task_path = tmp_path / "task.json"
+    task_path.write_text(task.model_dump_json())
+    private = dict(
+        schema_version=1,
+        task_id=task.task_id,
+        source_path="solution.py",
+        function="count_positive",
+        cases=[dict(args_json="[[0, 1, -1]]", expected_json="1")],
+    )
+    (tmp_path / "private.json").write_text(json.dumps(private))
+    (tmp_path / "public.json").write_text(
+        json.dumps(
+            {
+                "task_id": task.task_id,
+                "suite_id": task.public_suite_id,
+                "source_path": "solution.py",
+                "function": "count_positive",
+                "cases": [{"case_id": "public-0", "args_json": "[[1]]", "expected_json": "1"}],
+            }
+        )
+    )
+    (tmp_path / "runtime.toml").write_text(f'''
+[run]
+mode = "local"
+policy_version = "configured"
+seed = 42
+[main]
+model_id = "Qwen/Qwen3-4B"
+revision = "{"1" * 40}"
+model_path = "assets/main"
+device = "cpu"
+dtype = "float32"
+max_new_tokens = 1
+[sub]
+model_id = "fixture/random-sub"
+revision = "{"2" * 40}"
+model_path = "assets/unused-sub"
+[execution]
+root = "workspaces"
+initial_root = "{{task_dir}}/snapshot"
+public_suite = "{{task_dir}}/public.json"
+image = "{image}"
+''')
+    row = dict(
+        task_id=task.task_id,
+        task="task.json",
+        task_sha256=runner._digest(task_path),
+        runtime="runtime.toml",
+        grader="private.json",
+    )
+    (tmp_path / "grpo-tasks.jsonl").write_text(json.dumps(row) + "\n")
+    options = dict(
+        source="local-random-tiny-handwritten-test",
+        revision="fixture-v1",
+        license_id="test-fixture",
+        provenance="synthetic",
+        split="train",
+    )
+    task_manifest = manifests.build_manifest(
+        tmp_path, ("grpo-tasks.jsonl",), kind="task", **options
+    )
+    task_manifest_path = tmp_path / "grpo-tasks.manifest.json"
+    task_manifest_path.write_text(task_manifest.model_dump_json())
+    grpo_config = tmp_path / "grpo.toml"
+    grpo_config.write_text(
+        config.read_text()
+        .replace('run_id = "tiny-local"', 'run_id = "tiny-grpo"')
+        .replace(
+            'input_manifest = "sft.manifest.json"', 'input_manifest = "grpo-tasks.manifest.json"'
+        )
+        .replace('output_dir = "training"', 'output_dir = "grpo"')
+        .replace("max_steps = 2", "max_steps = 1")
+        .replace("batch_size = 2", "batch_size = 1")
+        + '\ninitial_checkpoint = "training/checkpoint.pt"\n'
+    )
+    prepare = runner.prepare_training
+
+    def fixed_tiny_policy(*args, **kwargs):
+        model, tokenizer, optimizer = prepare(*args, **kwargs)
+
+        def bias(_module, _inputs, logits):
+            offset = torch.zeros_like(logits)
+            offset[..., 23] = 1000
+            return logits + offset
+
+        model.get_output_embeddings().register_forward_hook(bias)
+        return model, tokenizer, optimizer
+
+    monkeypatch.setattr(runner, "prepare_training", fixed_tiny_policy)
+    result = runner.run_training(grpo_config, stage="grpo")
+    assert result["completed_steps"] == 1 and result["optimizer_updates"] == 0
+    assert result["observed_episodes"] == 4
+    lineage = runner.load_lineage(Path(result["adapter"]))
+    assert lineage.source_sft_adapter_sha256 == sft["adapter_sha256"]
+    groups = list((tmp_path / "grpo" / "groups").glob("*.json"))
+    assert len(groups) == 1
+    group = json.loads(groups[0].read_text())
+    assert len(group["trajectories"]) == len(group["attempts"]) == 4
+    wrappers = []
+    for trace in group["trajectories"]:
+        episode = trace["episode"]
+        assert episode["reward"] == 1 and episode["grade"]["status"] == "SUCCESS"
+        events = tmp_path / "grpo" / "episodes" / "traces" / f"{episode['episode_id']}.jsonl"
+        wrappers.append(
+            dict(
+                trajectory=trace,
+                provenance="synthetic",
+                event_file=events.relative_to(tmp_path).as_posix(),
+                event_sha256=runner._digest(events),
+                host_record_file=groups[0].relative_to(tmp_path).as_posix(),
+                host_record_sha256=runner._digest(groups[0]),
+            )
+        )
+    (tmp_path / "grpo-records.jsonl").write_text(
+        "".join(json.dumps(row) + "\n" for row in wrappers)
+    )
+    reference = manifests.FileReference(
+        path=task_manifest_path.name, sha256=runner._digest(task_manifest_path)
+    )
+    saved = manifests.build_manifest(
+        tmp_path,
+        ("grpo-records.jsonl",),
+        kind="grpo",
+        task_manifest=reference,
+        **options,
+    )
+    registration = tmp_path / "grpo-records.manifest.json"
+    registration.write_text(saved.model_dump_json())
+    assert manifests.verify_manifest(registration, allow_synthetic=True).trajectory_count == 4
+    assert runner.run_training(grpo_config, stage="grpo", resume=True)["observed_episodes"] == 4

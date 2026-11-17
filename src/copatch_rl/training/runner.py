@@ -26,12 +26,14 @@ from copatch_rl.contracts import ContractModel, EpisodeRecord, NonEmpty
 from copatch_rl.training.assets import asset_sha256, verify_assets
 from copatch_rl.training.checkpoint import (
     CheckpointState,
+    _read_checkpoint,
     load_checkpoint,
     load_main_adapter,
     save_checkpoint,
 )
 from copatch_rl.training.config import TrainingSettings
 from copatch_rl.training.grpo_adapter import sample_and_update
+from copatch_rl.training.lineage import AdapterLineage, BaseIdentity, load_lineage
 from copatch_rl.training.model_setup import prepare_training
 from copatch_rl.training.sft import SFTDecision, main_supervision, sft_step
 
@@ -65,7 +67,7 @@ class DecisionRow(ContractModel):
     event_file: NonEmpty
     event_sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
     event_id: NonEmpty
-    acceptance: Literal["accepted"]
+    acceptance: Literal["accepted", "rejected"]
     acceptance_reason: NonEmpty
     provenance: Literal["synthetic", "real"]
     input_ids: tuple[Annotated[int, Field(strict=True, ge=0)], ...]
@@ -170,6 +172,8 @@ def _sft_rows(rows: list[tuple[Path, dict]], revision: str) -> list[SFTDecision]
     identities: dict[str, tuple[str, ...]] = {}
     for _, raw in rows:
         row = DecisionRow.model_validate(raw)
+        if row.acceptance == "rejected":
+            continue
         key = (row.task_id, row.episode_id, row.main_step)
         if key in seen:
             raise ValueError("duplicate SFT Main decision")
@@ -182,6 +186,8 @@ def _sft_rows(rows: list[tuple[Path, dict]], revision: str) -> list[SFTDecision]
         decision = SFTDecision(row.input_ids, row.generated_ids, row.loss_mask)
         main_supervision(decision)
         decisions.append(decision)
+    if not decisions:
+        raise ValueError("SFT manifest contains no accepted Main decisions")
     return decisions
 
 
@@ -222,6 +228,8 @@ def _task_rows(rows: list[tuple[Path, dict]], registry: Any) -> list[TaskRow]:
 
 
 def _task_fingerprints(tasks: list[TaskRow]) -> str:
+    from copatch_rl.app.config import task_asset_path
+
     fingerprints = []
     for row in tasks:
         hashes = [_digest(getattr(row, field)) for field in ("task", "runtime", "grader")]
@@ -230,7 +238,9 @@ def _task_fingerprints(tasks: list[TaskRow]) -> str:
         # Pin the actual task state and public cases as well as their config paths.
         for name in ("initial_root", "public_suite", "repository_suite"):
             if name in execution:
-                hashes.append(asset_sha256(_path(Path(execution[name]), row.runtime.parent)))
+                hashes.append(
+                    asset_sha256(task_asset_path(execution[name], row.runtime.parent, row.task))
+                )
         fingerprints.append(hashes)
     return hashlib.sha256(_json_bytes(fingerprints)).hexdigest()
 
@@ -320,7 +330,25 @@ def run_training(config_path: Path, *, stage: str, resume: bool = False) -> dict
         identity["initial_checkpoint_sha256"] = _digest(run.initial_checkpoint)
     run.output_dir.mkdir(parents=True, exist_ok=True)
     with _run_lock(run.output_dir / ".training.lock"):
-        return _execute(run, settings, identity, manifest.provenance, decisions, tasks, resume)
+        return _execute(
+            run,
+            settings,
+            identity,
+            manifest.provenance,
+            decisions,
+            tasks,
+            resume,
+            input_counts={
+                name: getattr(manifest, name)
+                for name in (
+                    "task_count",
+                    "decision_count",
+                    "accepted_decisions",
+                    "rejected_decisions",
+                    "valid_main_tokens",
+                )
+            },
+        )
 
 
 def _persist_group(path: Path, group, provenance: str) -> None:
@@ -368,10 +396,86 @@ def _sampled_costs(directory: Path, journal: Path) -> dict:
     }
 
 
-def _execute(run, settings, identity, provenance, decisions, tasks, resume, *, build_task=None):
+def _base_identity(identity: dict) -> BaseIdentity:
+    return BaseIdentity(
+        model_id=identity["base_model"],
+        revision=identity["base_revision"],
+        sha256=identity["base_sha256"],
+        lora=identity["lora_sha256"],
+    )
+
+
+def _verified_sft_export(checkpoint: Path, identity: dict) -> tuple[dict, Path, AdapterLineage]:
+    """Bind the exact starting checkpoint to its completed, exported SFT adapter."""
+    source_identity = json.loads(checkpoint.with_name("identity.json").read_text())
+    summary = json.loads(checkpoint.with_name("summary.json").read_text())
+    if source_identity.get("stage") != "sft" or _base_identity(source_identity) != _base_identity(
+        identity
+    ):
+        raise ValueError("GRPO must start from SFT with the same base and LoRA")
+    # Only a sibling export of this checkpoint is eligible, even after relocating a run.
+    adapter = checkpoint.parent / f"adapter-step-{summary['completed_steps']}"
+    lineage = load_lineage(adapter)
+    payload = _read_checkpoint(checkpoint)
+    if (
+        summary.get("stage") != "sft"
+        or lineage.stage != "sft"
+        or lineage.base_identity != _base_identity(identity)
+        or lineage.checkpoint_sha256 != _digest(checkpoint)
+        or summary.get("checkpoint_sha256") != lineage.checkpoint_sha256
+        or summary.get("adapter_sha256") != asset_sha256(adapter)
+        or payload.get("identity") != source_identity
+        or payload.get("progress", {}).get("global_step") != lineage.completed_steps
+        or summary["completed_steps"] != lineage.completed_steps
+    ):
+        raise ValueError("SFT checkpoint, export and lineage do not describe the same update")
+    return source_identity, adapter, lineage
+
+
+def _check_export_matches_model(adapter: Path, model: Any) -> None:
+    from peft import LoraConfig, get_peft_model_state_dict
+    from safetensors.torch import load_file
+
+    recorded = load_file(str(adapter / "adapter_model.safetensors"))
+    current = get_peft_model_state_dict(model)
+    if recorded.keys() != current.keys() or any(
+        recorded[key].dtype != value.dtype
+        or recorded[key].shape != value.shape
+        or not torch.equal(recorded[key], value.detach().cpu())
+        for key, value in current.items()
+    ):
+        raise ValueError("SFT exported adapter tensors differ from the source checkpoint")
+    exported = LoraConfig(**json.loads((adapter / "adapter_config.json").read_text())).to_dict()
+    configured = next(iter(model.peft_config.values())).to_dict()
+    for values in (exported, configured):
+        values.pop("inference_mode", None)
+    if exported != configured:
+        raise ValueError("SFT exported LoRA configuration differs from the source checkpoint")
+
+
+def _execute(
+    run,
+    settings,
+    identity,
+    provenance,
+    decisions,
+    tasks,
+    resume,
+    *,
+    build_task=None,
+    input_counts=None,
+):
     checkpoint = run.output_dir / "checkpoint.pt"
     identity_path = run.output_dir / "identity.json"
     journal = run.output_dir / "training.jsonl"
+    source = None
+    if identity["stage"] == "grpo":
+        source = _verified_sft_export(run.initial_checkpoint, identity)
+        identity = {
+            **identity,
+            "initial_checkpoint_sha256": source[2].checkpoint_sha256,
+            "source_sft_adapter_sha256": asset_sha256(source[1]),
+        }
     if not resume and (checkpoint.exists() or identity_path.exists()):
         raise FileExistsError("training output exists; use --resume with the same configuration")
     if resume and (not identity_path.exists() or json.loads(identity_path.read_text()) != identity):
@@ -388,14 +492,9 @@ def _execute(run, settings, identity, provenance, decisions, tasks, resume, *, b
         device=run.device,
     )
     stage = identity["stage"]
-    if stage == "grpo" and not resume:
-        source_identity = json.loads(run.initial_checkpoint.with_name("identity.json").read_text())
-        if source_identity.get("stage") != "sft" or any(
-            source_identity.get(key) != identity[key]
-            for key in ("base_model", "base_revision", "base_sha256", "lora_sha256")
-        ):
-            raise ValueError("GRPO must start from an SFT checkpoint with the same base and LoRA")
-        load_main_adapter(run.initial_checkpoint, model, identity=source_identity)
+    if source is not None:
+        load_main_adapter(run.initial_checkpoint, model, identity=source[0])
+        _check_export_matches_model(source[1], model)
     state = CheckpointState(
         global_step=0,
         sampler_state={
@@ -531,14 +630,28 @@ def _execute(run, settings, identity, provenance, decisions, tasks, resume, *, b
     adapter_path = run.output_dir / f"adapter-step-{state.global_step}"
     # The resumable checkpoint is authoritative; export is regenerated on recovery.
     model.save_pretrained(adapter_path, safe_serialization=True)
+    lineage = AdapterLineage(
+        stage=stage,
+        base_identity=_base_identity(identity),
+        checkpoint_sha256=_digest(checkpoint),
+        completed_steps=state.global_step,
+        adapter_weights_sha256=_digest(adapter_path / "adapter_model.safetensors"),
+        adapter_config_sha256=_digest(adapter_path / "adapter_config.json"),
+        source_sft_adapter_sha256=identity.get("source_sft_adapter_sha256"),
+        source_sft_checkpoint_sha256=identity.get("initial_checkpoint_sha256"),
+    )
+    _write_json(adapter_path / "copatch_lineage.json", lineage.model_dump(mode="json"))
     summary = {
         "stage": stage,
         "run_id": run.run_id,
         "provenance": provenance,
+        "input_counts": input_counts,
         "completed_steps": state.global_step,
         **state.sampler_state,
         "checkpoint": str(checkpoint),
         "adapter": str(adapter_path),
+        "checkpoint_sha256": lineage.checkpoint_sha256,
+        "adapter_sha256": asset_sha256(adapter_path),
         "elapsed_seconds": time.monotonic() - started,
     }
     if stage == "grpo":

@@ -4,7 +4,6 @@ import hashlib
 import json
 import os
 import shutil
-import tomllib
 from pathlib import Path
 
 import pytest
@@ -430,26 +429,38 @@ def _local_fixture_job(tmp_path, bootstrap_cases):
     tokenizers = pytest.importorskip("tokenizers")
     model_dir = tmp_path / "assets" / "main"
     model_dir.mkdir(parents=True)
+    # Qwen2 AutoTokenizer reconstructs its native byte BPE backend. A generic
+    # WordLevel tokenizer is not a valid substitute for that production loader.
+    vocab = {
+        char: index
+        for index, char in enumerate(sorted(tokenizers.pre_tokenizers.ByteLevel.alphabet()))
+    }
+    vocab["<|endoftext|>"] = len(vocab)
+    tokenizer = transformers.Qwen2Tokenizer(vocab=vocab, merges=[])
+    submit_action = '{"tool_name":"submit","arguments":{"reason":"fixture submission"}}'
+    tokenizer.add_tokens([tokenizers.AddedToken(submit_action, normalized=False, special=False)])
+    tokenizer.chat_template = "{{ messages | tojson }}"
+    tokenizer.save_pretrained(model_dir)
     model = transformers.Qwen2ForCausalLM(
         transformers.Qwen2Config(
-            vocab_size=24,
+            vocab_size=len(tokenizer),
             hidden_size=16,
             intermediate_size=32,
             num_hidden_layers=1,
             num_attention_heads=2,
             num_key_value_heads=2,
-            max_position_embeddings=64,
+            max_position_embeddings=16384,
+            eos_token_id=tokenizer.eos_token_id,
+            pad_token_id=tokenizer.pad_token_id,
         )
     )
     model.save_pretrained(model_dir, safe_serialization=True)
-    tokenizer = tokenizers.Tokenizer(
-        tokenizers.models.WordLevel(
-            {"[UNK]": 0, **{f"t{i}": i for i in range(1, 24)}}, unk_token="[UNK]"
-        )
+    restored = transformers.AutoTokenizer.from_pretrained(
+        model_dir, local_files_only=True, trust_remote_code=False
     )
-    fast = transformers.PreTrainedTokenizerFast(tokenizer_object=tokenizer, unk_token="[UNK]")
-    fast.chat_template = "{{ messages | tojson }}"
-    fast.save_pretrained(model_dir)
+    assert restored.encode("real nonempty prompt")
+    assert restored.encode(submit_action) == [257]
+    assert restored.decode([257], skip_special_tokens=True) == submit_action
     checksum = runner.asset_sha256(model_dir)
     # All files are freshly generated tiny test assets. The registry identity
     # exercises the 4B planning metadata validator; this is not a real 4B model.
@@ -504,6 +515,8 @@ reviewer = "frozen_sub"
                 "synthetic": True,
                 "teacher_model_id": row["teacher_model_id"],
                 "teacher_revision": row["teacher_revision"],
+                "tokenizer_revision": row["tokenizer_revision"],
+                "policy_version": row["policy_version"],
                 "main_generation": {
                     key: row[key]
                     for key in ("main_step", "input_ids", "generated_ids", "loss_mask")
@@ -655,16 +668,10 @@ def test_configured_grpo_samples_four_tiny_episodes_and_verifies_saved_group(
     assert image and image.startswith("sha256:"), "requires an existing immutable local image"
     config = _local_fixture_job(tmp_path, bootstrap_cases)
     main_dir = tmp_path / "assets" / "main"
-    tokenizer_path = main_dir / "tokenizer.json"
-    tokenizer = json.loads(tokenizer_path.read_text())
-    del tokenizer["model"]["vocab"]["t23"]
-    tokenizer["model"]["vocab"]['{"tool_name":"submit","arguments":{}}'] = 23
-    tokenizer_path.write_text(json.dumps(tokenizer))
     assets_path = tmp_path / "assets.toml"
     assets = assets_path.read_text()
-    old_checksum = tomllib.loads(assets)["assets"]["main_qwen"]["checksum"]
     checksum = runner.asset_sha256(main_dir)
-    assets = assets.replace(old_checksum, checksum).replace("0" * 64, checksum)
+    assets = assets.replace("0" * 64, checksum)
     assets_path.write_text(assets)
     shutil.copytree(main_dir, tmp_path / "assets" / "unused-sub")
     sft = runner.run_training(config, stage="sft")
@@ -754,10 +761,13 @@ image = "{image}"
 
     def fixed_tiny_policy(*args, **kwargs):
         model, tokenizer, optimizer = prepare(*args, **kwargs)
+        submit_id = tokenizer.convert_tokens_to_ids(
+            '{"tool_name":"submit","arguments":{"reason":"fixture submission"}}'
+        )
 
         def bias(_module, _inputs, logits):
             offset = torch.zeros_like(logits)
-            offset[..., 23] = 1000
+            offset[..., submit_id] = 1000
             return logits + offset
 
         model.get_output_embeddings().register_forward_hook(bias)

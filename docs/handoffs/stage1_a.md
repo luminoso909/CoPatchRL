@@ -1,5 +1,7 @@
 # Stage 1 · A 交接
 
+本轮最终三方组合验收已通过：**711 passed / 0 failed / 0 skipped**（全部 Docker 开关开启）；锁文件、Ruff 和格式检查通过。受测版本、审查矩阵、环境、证据与复现命令见 [完整性审查](stage1_completeness_review.md)。本交接结果提交只修改文档；最终线上 head 见 PR #4。尚未合并 main 或发布 Stage Gate。
+
 | 字段 | 记录 |
 | --- | --- |
 | stage / owner | Stage 1 / A |

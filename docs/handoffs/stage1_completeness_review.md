@@ -24,7 +24,46 @@ stage / owner：Stage 1 / A 统筹；A/B/C 各自修改归属文件。
 
 ## 验证状态
 
-本轮新增代码的最终全量组合验证待记录。此前的 599 项属于本轮修复前的线上组合，不能用于证明本轮新增代码通过。
+- [x] 对照 V2.1 完成主线完整性审查，修复项按 A/B/C 文件所有权拆分；交叉审查覆盖数据来源、模型身份、评分、恢复与费用。
+- [x] 三方组合无冲突；`uv lock --check`、`uv sync --locked --group train`、Ruff 和格式检查通过（102 个 Python 文件）。
+- [x] 2026-11-17 全量 Docker 验收：**711 passed，0 failed，0 skipped，30 warnings，78.28 秒**。JUnit 独立核对 tests=711、errors=0、failures=0、skipped=0；测试后无遗留 `copatch-*` 容器。
+- [x] `copatch`、`train`、`evaluate` 帮助入口验证通过；实际运行入口由自动化测试覆盖。
+- [ ] 三个 PR 合并 main、正式资产预检、`stage1-accepted`；本轮未执行。
+
+以下为本轮实际受测代码版本。之后的交接结果提交只修改文档，线上最终 head 与再次核验结果以三个 PR 的说明为准。
+
+| 成员 | PR | 受测代码提交 |
+| --- | --- | --- |
+| A | #4 | `160db75c982379fc8a6c4af9d0a34fc05e1e4576` |
+| B | #3 | `4711878e0fc3c367977e2f22c81df9f4ce1f8def` |
+| C | #5 | `52d780d21ea2a1240f0a21e492bb07becade5242` |
+
+受测组合 commit 为 `bbe8ea351da21ee7d2a10920ab67f7f976d8069c`，文件树为 `a3e598a6e5ffc11a1a2c3f07d7e32cc90de8ccbc`。该组合提交只在本地审查副本中，复现时组合上表三个公开提交即可。此次修改保留三个线上起点的历史，C 的原始 `2acd611` 及其作者历史仍是 #5 的祖先；没有改写历史。公共 Contracts、AGENTS 和依赖锁本轮未改；A 仅补 Ruff 的包归属配置，避免独立分支与完整包导入排序不同。
+
+实测包含真实 Docker 的函数/仓库初态、修复、回归、伪造输出、超时与清理；随机小模型的 SFT 更新/精确恢复、GRPO 数值/冻结参数检查；完整配置驱动的四条 GRPO 采样、宿主评分和 Manifest 再核验；Local Teacher 原生事件到审核 SFT 数据；评测 CLI、冻结身份、重试成本、首版评分和恢复。固定 logit 偏置的贯通用例只验证程序链路，四条同奖励轨迹不更新参数；非零优势更新另由数值测试验证。以上不证明正式模型能力或 Benchmark 成绩。
+
+30 条警告为 Transformers 弃用提示（29）和 PEFT 的 Conv1D LoRA 配置提示（1），未当作失败或跳过。原始日志、环境与摘要 hash 见 [证据摘要](stage1_completeness_evidence.txt)。
+
+## 可复现命令
+
+准备已安装的 Python 3.11、uv、Docker、依赖缓存和两份开发镜像。以下命令不会拉取正式资产；离线缓存缺失时应停止并准备依赖，不把缺失项跳过后宣称全量通过。
+
+```bash
+git clone https://github.com/luminoso909/CoPatch-RL.git CoPatch-RL-stage1-review
+cd CoPatch-RL-stage1-review
+git switch -c codex/stage1-review 55de86356e010dd2db374b7093d83f68ec788804
+git merge --no-ff --no-edit 52d780d21ea2a1240f0a21e492bb07becade5242
+git merge --no-ff --no-edit 4711878e0fc3c367977e2f22c81df9f4ce1f8def
+git merge --no-ff --no-edit 160db75c982379fc8a6c4af9d0a34fc05e1e4576
+export UV_OFFLINE=1 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_DATASETS_OFFLINE=1
+uv lock --check
+uv sync --locked --group train --python 3.11 --no-python-downloads
+uv run --locked --group train ruff check src tests
+uv run --locked --group train ruff format --check src tests
+export COPATCH_DOCKER_TESTS=1 COPATCH_B_DOCKER_TESTS=1
+export COPATCH_B_DOCKER_IMAGE="$(docker image inspect --format '{{.Id}}' python:3.11-slim)"
+uv run --locked --group train pytest -q -ra --junitxml=pytest.xml
+```
 
 ## 仍属于合并后资产 Gate 的工作
 

@@ -42,11 +42,37 @@ class ExecutionResult:
     platform: str
 
 
-def _docker(*args: str) -> str:
-    result = subprocess.run(
-        ["docker", *args], capture_output=True, timeout=30, check=True, shell=False
+def _docker(
+    *args: str, deadline: float | None = None, cancel: threading.Event | None = None
+) -> str:
+    """Bound every Docker CLI phase, including inspect and create."""
+    deadline = time.monotonic() + 30 if deadline is None else deadline
+    if cancel is not None and cancel.is_set():
+        raise InterruptedError("Docker operation cancelled")
+    if time.monotonic() >= deadline:
+        raise subprocess.TimeoutExpired(["docker", *args], 0)
+    process = subprocess.Popen(
+        ["docker", *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, shell=False
     )
-    return result.stdout.decode("utf-8")
+    try:
+        while True:
+            remaining = deadline - time.monotonic()
+            if cancel is not None and cancel.is_set():
+                raise InterruptedError("Docker operation cancelled")
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(process.args, 0)
+            try:
+                stdout, stderr = process.communicate(timeout=min(0.05, remaining))
+                break
+            except subprocess.TimeoutExpired:
+                continue
+        if process.returncode:
+            raise subprocess.CalledProcessError(process.returncode, process.args, stdout, stderr)
+        return stdout.decode("utf-8")
+    finally:
+        if process.poll() is None:
+            process.kill()
+        process.wait(timeout=5)
 
 
 def run_python(
@@ -56,11 +82,14 @@ def run_python(
     limits: Limits = Limits(),
     *,
     cancel: threading.Event | None = None,
+    deadline: float | None = None,
 ) -> ExecutionResult:
     """Execute one Python file. Inputs and image selection belong to trusted host.
 
     No private tests may be included. Source is read-only; scratch is bounded tmpfs.
-    Output is untrusted bytes, never proof of passing tests. Cleanup failure raises.
+    Output is untrusted bytes, never proof of passing tests. All phases share the
+    deadline. Mandatory removal has a separate bounded five-second safety grace;
+    cleanup failure raises instead of reporting success.
     """
     if not isinstance(image, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/:@-]*", image):
         raise ValueError("invalid trusted image reference")
@@ -69,6 +98,11 @@ def run_python(
         raise ValueError("invalid entrypoint or snapshot hash")
     if tuple(sorted(snapshot.files)) != snapshot.files:
         raise ValueError("snapshot must be sorted")
+    deadline = (
+        min(time.monotonic() + limits.seconds, deadline)
+        if deadline is not None
+        else time.monotonic() + limits.seconds
+    )
     name = "copatch-c03-" + uuid.uuid4().hex
     image_id = platform = ""
     output = bytearray()
@@ -89,7 +123,9 @@ def run_python(
                     break
                 parent.chmod(0o755)
         try:
-            info = json.loads(_docker("image", "inspect", image))[0]
+            info = json.loads(_docker("image", "inspect", image, deadline=deadline, cancel=cancel))[
+                0
+            ]
             image_id = info["Id"]
             platform = info["Os"] + "/" + info["Architecture"]
             if info["Os"] != "linux" or info["Config"].get("Volumes"):
@@ -129,6 +165,8 @@ def run_python(
                 "-I",
                 "-B",
                 "/source/" + entrypoint,
+                deadline=deadline,
+                cancel=cancel,
             )
             proc = subprocess.Popen(
                 ["docker", "start", "--attach", name],
@@ -147,7 +185,6 @@ def run_python(
 
             reader = threading.Thread(target=drain, daemon=True)
             reader.start()
-            deadline = time.monotonic() + limits.seconds
             while (
                 proc.poll() is None
                 and time.monotonic() < deadline
@@ -162,28 +199,42 @@ def run_python(
             elif proc.poll() is None:
                 status = "TIMEOUT"
             else:
-                state = json.loads(_docker("inspect", "--format", "{{json .State}}", name))
+                state = json.loads(
+                    _docker(
+                        "inspect",
+                        "--format",
+                        "{{json .State}}",
+                        name,
+                        deadline=deadline,
+                        cancel=cancel,
+                    )
+                )
                 code = state["ExitCode"]
                 status = "RESOURCE_LIMIT" if state["OOMKilled"] else "EXITED"
                 if state.get("Error") or state["Running"] or proc.returncode != code:
                     status = "INFRA_ERROR"
+        except InterruptedError:
+            status = "CANCELLED"
+        except subprocess.TimeoutExpired:
+            status = "TIMEOUT"
         except (OSError, subprocess.SubprocessError, json.JSONDecodeError, KeyError):
             status = "INFRA_ERROR"
         finally:
             cleanup_error = None
+            cleanup_deadline = time.monotonic() + 5
             if created:
                 # Successful removal is required before releasing the execution copy.
                 try:
-                    _docker("rm", "--force", name)
+                    _docker("rm", "--force", name, deadline=cleanup_deadline)
                 except (OSError, subprocess.SubprocessError) as exc:
                     cleanup_error = exc
             if proc is not None:
                 try:
-                    proc.wait(timeout=5)
+                    proc.wait(timeout=max(0.01, cleanup_deadline - time.monotonic()))
                 except subprocess.TimeoutExpired:
                     proc.kill()
-                    proc.wait(timeout=5)
-                reader.join(timeout=5)
+                    proc.wait(timeout=max(0.01, cleanup_deadline - time.monotonic()))
+                reader.join(timeout=max(0.01, cleanup_deadline - time.monotonic()))
                 if reader.is_alive():
                     raise RuntimeError("output reader did not stop")
                 proc.stdout.close()

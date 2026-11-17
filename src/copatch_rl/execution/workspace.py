@@ -2,11 +2,14 @@
 
 The host must exclusively own these directories (no concurrent external writers).
 Only an audited, task-specific public file manifest may be supplied. Names cannot
-prove that content is public. Snapshots are immutable in-memory values; persistence
-and Docker execution are separate concerns, not provided by this module.
+prove that content is public. Snapshots are immutable values with optional atomic,
+hash-checked persistence; Docker execution is a separate concern.
 """
 
+import base64
 import hashlib
+import json
+import os
 import re
 import shutil
 import stat
@@ -79,6 +82,61 @@ class Snapshot:
     snapshot_id: str
     files: tuple[tuple[str, bytes], ...]
     code_hash: str
+
+
+def save_snapshot(snapshot: Snapshot, path: Path) -> None:
+    """Atomically persist an immutable host snapshot, including binary files."""
+    _identifier(snapshot.snapshot_id)
+    _manifest(name for name, _ in snapshot.files)
+    if (
+        tuple(sorted(snapshot.files)) != snapshot.files
+        or _hash(snapshot.files) != snapshot.code_hash
+    ):
+        raise ValueError("invalid snapshot")
+    path = _checked(Path(path).absolute())
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = json.dumps(
+        {
+            "schema_version": 1,
+            "snapshot_id": snapshot.snapshot_id,
+            "code_hash": snapshot.code_hash,
+            "files": [
+                [name, base64.b64encode(content).decode("ascii")]
+                for name, content in snapshot.files
+            ],
+        },
+        sort_keys=True,
+    ).encode()
+    fd, temporary = tempfile.mkstemp(prefix=".snapshot-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+
+
+def load_snapshot(path: Path, *, expected_hash: str | None = None) -> Snapshot:
+    """Verify persisted bytes before restoring; no import of candidate source."""
+    data = json.loads(_checked(Path(path).absolute()).read_bytes())
+    if (
+        set(data) != {"schema_version", "snapshot_id", "code_hash", "files"}
+        or data["schema_version"] != 1
+    ):
+        raise ValueError("unsupported snapshot envelope")
+    identifier = _identifier(data["snapshot_id"])
+    files = tuple((name, base64.b64decode(value, validate=True)) for name, value in data["files"])
+    _manifest(name for name, _ in files)
+    checksum = _hash(files)
+    if (
+        files != tuple(sorted(files))
+        or checksum != data["code_hash"]
+        or (expected_hash is not None and checksum != expected_hash)
+    ):
+        raise ValueError("snapshot integrity mismatch")
+    return Snapshot(identifier, files, checksum)
 
 
 @dataclass(frozen=True)

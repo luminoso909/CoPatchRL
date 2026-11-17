@@ -19,7 +19,10 @@ def execute(source, limits=Limits(), **kwargs):
     result = run_python(snapshot, "main.py", "python:3.11-slim", limits, **kwargs)
     assert snapshot.files == files
     assert result.code_hash == _hash(files)
-    assert result.image_id.startswith("sha256:")
+    if kwargs.get("cancel") is not None and kwargs["cancel"].is_set() and not result.image_id:
+        assert result.status == "CANCELLED" and result.platform == ""
+    else:
+        assert result.image_id.startswith("sha256:")
     assert not _docker("ps", "-aq", "--filter", "name=copatch-c03-").strip()
     return result
 

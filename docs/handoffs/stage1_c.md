@@ -1,76 +1,87 @@
-﻿# Stage 1 · C 交接
+# Stage 1 · C 交接
 
-## 1. 基本信息
-- stage / owner / branch: Stage 1 / C / stage1/c-eval
-- base_commit: 55de863
-- final_commit: 17f2450（代码最终提交；本文件另有一次 docs commit）
-- 是否下载模型/数据: 否（仅本地开发镜像 copatch-public-pytest:dev；无正式镜像、无权重、无原始数据）
+| 字段 | 当前记录 |
+| --- | --- |
+| stage / owner | Stage 1 / C（execution / data / evaluation） |
+| branch | `codex/stage1-c-eval-replacement`，替代已关闭的 PR #2；本轮补丁由独立 `codex/stage1-c-completeness` 工作目录提交 |
+| base_commit | V2.1 基线 `55de86356e010dd2db374b7093d83f68ec788804`；本轮起点 `2acd61113f88fbc83120861c26229bfac06755ee` |
+| final_commit | 对应 PR 的 head；可复核 `git log -1 --format=%H`，本文件不把自己的父提交冒称为最终 head |
+| summary | 补齐宿主可信仓库 oracle、三类资产 Manifest、配置驱动评测、分层统计/图表、行为度量、持久化快照与执行期限；保留公共反馈和私有评分隔离 |
+| changed_files | `execution/{grader,sandbox,workspace,fixtures}.py`、`data/manifests.py`、`evaluation/{behavior,command,metrics,reports,runner}.py`、C 专属测试与本文件 |
+| tests_passed | 详见下方本轮实测；全项目最新三方 Docker 复验由 A 汇总到 PR 说明 |
+| evidence_paths | `tests/test_execution_completion.py`、`tests/test_execution_sandbox*.py`、`tests/test_data_manifests.py`、`tests/test_eval_{behavior,completion,metrics,runner,reports}.py` |
+| risks | 正式模型、原始数据、正式任务镜像和真实 Local/Hybrid 预检仍留在合并后的 Stage 1 Gate；本轮不发布 `stage1-accepted` |
 
-## 2. 目标与实际完成范围
-- 目标：完成 execution / data / evaluation 三块全部代码，用 Mock 与手写 fixture 验收，不做真实训练与评测。
-- 完成：16 个模块文件、18 个测试文件、303 条用例；代码无空壳，未改 Contracts 与 A/B 目录。
-- 未完成：见第 6 节。
+## 一、实施方案对应与已完成范围
 
-## 3. 修改文件清单（仅 C 归属目录）
-| 目录 | 文件 | 内部任务 | commit |
-|---|---|---|---|
-| execution/ | workspace.py, sandbox.py, public_tests.py, repository_tests.py | C-01~C-04 | 27f1ed0 |
-| execution/ | grader.py | C-05 | 3ccc8e7 |
-| execution/ | fixtures.py, examples/dev/count_positive/ | C-14 | 17f2450 |
-| data/ | ingest.py | C-06 | c96e5e1 |
-| data/ | dedupe.py | C-07 | 857ec07 |
-| data/ | validate.py | C-08 | 22096e6 |
-| data/ | trajectories.py | C-09 | 4805f45 |
-| evaluation/ | conditions.py | C-10 | 787153e |
-| evaluation/ | runner.py | C-11 | 3213b68 |
-| evaluation/ | metrics.py | C-12 | 8b9c0de（+ bda9d31 格式） |
-| evaluation/ | reports.py | C-13 | 170197e |
+| 实施方案 | 实际实现与验证 |
+| --- | --- |
+| §6.4 / §18.3 Docker 隔离和超时 | 所有 Docker inspect/create/start/inspect 共享绝对期限和取消信号；清理保留有界安全宽限，无法确认清理就报错。只读源码、断网、非 root、资源与输出上限保持启用。预先取消可在镜像查询前结束，镜像身份记未知。 |
+| §6.5–6.7 仓库独立评分 | 宿主登记的 `RepositoryCase` 精确覆盖唯一 F2P/P2P IDs，每例在 Docker 内运行一个候选调用；期望值、完整用例表和通过判定留在宿主。校验任务、冻结快照和源码 hash。多文件包验证缺陷、修复、回归及伪造 pytest 输出。 |
+| §4.8 / §6.6 快照与恢复 | `save_snapshot` / `load_snapshot` 原子保存二进制安全的快照，校验 ID、路径、排序和 hash；测试另一个 Python 进程读取、篡改拒绝及写入失败保留旧版本。B 的会话恢复继续使用其已有检查点边界。 |
+| §7.4 三类资产 | `AssetManifest` 独立表示 task / sft / grpo，固定许可、来源、版本、split、provenance、文件 hash 与各类计数。路径只允许相对、非链接文件。 |
+| §7.4 SFT 监督追溯 | 每条 Main 决策绑定 Teacher 身份/版本、policy/tokenizer revision、事件文件 hash / event ID、接受/拒绝原因，并逐项核对原始输入、生成 token、mask、episode/task 和 synthetic 来源；accepted 与 rejected 分开计数。A 训练入口仅消费 accepted。 |
+| §7.4 / §9 GRPO 追溯 | 保存的 `Trajectory` 绑定任务 Manifest 初态、旧策略、同 seed/model revisions 的四个独立 episode/workspace、原始 token/logprob/mask 和工具观察；核对起止事件、动作/反馈序列和独立宿主评分记录。登记记录不能代替当前策略重新采样。 |
+| §12 / §18.7 评测入口 | `evaluation.command.run_evaluation` 读取本地 TOML/JSON，逐条件调用 B 的配置桥、Runner 和 Grader；冻结输入身份，重跑恢复已完成 attempt，拒绝同 run ID 修改配置。运行级 OS 锁阻止同一 run 并发执行；journal 追加前加锁重读，避免旧实例截断另一写者记录。 |
+| §12.4 成本和重试 | 每 attempt 独立身份；所有尝试留 journal。成功重试仍累计前序成本，任一次未知成本则该 task/seed 总成本未知。按终局结果统计成功率，按全部尝试统计费用/行为。 |
+| §12.7 / §13 统计 | 主 All-pass 分母包含所有 task/seed，另报 INFRA_ERROR 和测量覆盖。区分源任务数/seed/行数，逐 seed 报告；C/D 按 layer/mode/seed 严格配对做仓库/题族 bootstrap，单族只给描述性差值。 |
+| §13.3–13.6 行为/报告 | 从 B 事实事件计算角色调用、token 已知/未知、合法动作、公开失败后的行为与墙钟时间；无测量保留 NA。输出逐题 JSONL、summary、CSV、失败清单、完整冻结协议及按条件/层/模式/seed 的 JSON/CSV/SVG。 |
 
-未修改：contracts.py、pyproject.toml、uv.lock、tests/conftest.py、tests/test_contracts.py、A/B 目录。
+未修改公共 `contracts.py`、依赖锁、A 训练实现或 B 应用实现；无需新增绘图依赖，静态图使用可独立查看的 SVG。旧交接中的“未与 B 联调”“未知费用未记账”“只能内存快照”等描述已由适配补丁和本轮实现取代。
 
-## 4. 新增或更改接口
-- 新增 C 内部类型（均未进 Contracts，未修改 v1）：
-  PublicResult、RepositorySuite、RepositoryDiagnostic、IngestResult、SplitPolicy、
-  TaskRecord、Summary、Validation、Event、Report 六件产物格式。
-- 无公共契约变更。需要 A/B 确认的接口请求见第 7 节。
+## 二、可信评分的明确边界
 
-## 5. 实际验证命令与退出码
-| 命令 | 结果 |
-|---|---|
-| `.\.venv\Scripts\python.exe -m pytest -q` | 259 passed, 44 skipped（42 Docker opt-in + 2 Windows 符号链接），2.93s |
-| `$env:COPATCH_DOCKER_TESTS='1'; 同上` | 301 passed, 2 skipped，57.95s |
-| `pytest --collect-only -q` | 303 条用例 |
-| `ruff check src tests` | 退出码 0 |
-| `ruff format --check src tests` | 34 files already formatted |
+原生 pytest 与候选代码同进程产生的报告始终标记 `diagnostic_only`。其报告内容或声称的 passed 数不能授予可信 SUCCESS。新增 trusted 路径仅接受宿主审核登记的逐项 oracle，且只有全部 F2P/P2P 独立检查通过才返回 SUCCESS。
 
-全部为 Mock / 手写 fixture 证据；无 Local、无 Hybrid、无真实模型调用。
-耗时对比（2.93s vs 57.95s）表明 42 条容器用例确实执行，而非被跳过。
+候选返回空输出、非法 JSON、非 UTF-8 或 NaN 属于 TEST_FAILED，不会通过伪造输出变成基础设施重试；宿主注册损坏仍为 INFRA_ERROR。
 
-## 6. 阻塞问题与已知风险
-1. 仓库级独立评分不可信：pytest 与候选同进程，报告可被内省；本轮一律 diagnostic_only，不产出 SUCCESS。
-2. 三类资产 Manifest 仅实现"任务"一类；SFT 与 GRPO 无真实轨迹，未做登记（字段格式已按 §7.4 设计）。
-3. 报告分层按"每个 condition 一份"实现，未在单份报告内按 layer/mode 拆分。
-4. 快照持久化与重启恢复未实现；当前仅内存内快照与提交重放。
-5. 未与 B 的真实 Harness 联调（runner 只接注入的 Mock harness）。
-6. 报告图表未实现；绘图依赖需 A 批准后方可加入。
-7. 2 项 Windows 符号链接测试因本机权限跳过。
+正式 SWE-smith/SWE-Gym 资产接入时，需要逐项核实缺陷起点、参考修复和回归，并登记独立 oracle 映射。当前实现不宣称任意上游 pytest 都已经自动转成可信私测。不能通过放宽报告标志、删去难测项或缩小 F2P/P2P 分母绕过此门槛。
 
-## 7. 接口请求（待 A/B 确认）
-A：
-1. `PublicResult` 是否提升为公共契约；当前为 C 内部 dataclass。
-2. 仓库级 TaskSpec 扩展是否以关联 Manifest 承载（当前不改 public_view）。
-3. 是否批准 matplotlib 作为报告绘图依赖。
-B：
-1. 未知 workspace / suite 建议返回 `PERMISSION_DENIED`（C 内部已按此实现）。
-2. `Observation` 如何承载 `code_hash=None`，不得用当前 hash 顶替。
-3. C-09 事件信封需与 B 的 Event Store 字段对齐（清单见 `data/trajectories.py` 的 `adapt_event`）。
-4. `EvaluationRunner` 需要 B 提供 `run_episode(condition, task, seed) -> Outcome` 注入点。
+`Frozen.purpose` 区分 `submission` 与 `first_revision`：后者是 B 在首次成功修改后保存的宿主冻结副本，用于事后计算首版通过率。它不冻结活跃工作区，也不把评分细节回传模型。没有可核验的首版评分保留 NA，不能用初始缺陷状态替代首版候选。
 
-## 8. 证据路径
-- 本文件
-- `tests/` 下 18 个测试文件（执行/数据/评测/集成）
-- `examples/dev/count_positive/`：初态含边界缺陷，公开测试可复现失败
+## 三、接口与配置
 
-## 附：内部任务拆分说明
-C-01 ~ C-14 是我个人按 §18.3 清单拆出的执行单元，不是方案的 Stage；
-与模块、commit 的对应关系见第 3 节。每步的细节保留在各 commit message 中。
+- `execution.grader.load_task(path) -> Task`：宿主 JSON 注册包含 `schema_version=1`、`task_id`。函数任务为 `source_path/function/cases`；仓库任务为 `f2p/p2p/repository_cases`，每项含 `case_id/source_path/function/args_json/expected_json`。此文件不进入模型视图。
+- `execution.fixtures.load_repository_suite(path)`：仅加载公开测试。字段为 `suite_id/task_id/tests/tests_hash/nodeids/image_id`，`tests` 中每项为 `path/content`；校验公开目录、固定镜像和测试文件 hash。
+- `data.manifests.build_manifest` 计算清单；`verify_manifest(path, expected_kind=..., allow_synthetic=False)` 校验。SFT/GRPO 必须引用 `task_manifest={path,sha256}`；任务清单用任务文件路径时还需 `task_sha256`，防止引用内容在注册后漂移。
+- SFT JSONL 行包含 Main 原生序列、Teacher、policy/tokenizer revision、`event_file/event_sha256/event_id`、`acceptance/acceptance_reason/provenance`；这些身份字段与原事件逐项一致。
+- GRPO JSONL 行为 `{trajectory, provenance, event_file, event_sha256, host_record_file, host_record_sha256}`，不作为离线 GRPO 更新输入。宿主记录可为评分后单个 EpisodeRecord，或 A 现有 `groups/<attempt>.json`（从 `attempts[].episode` 按 episode_id 唯一定位）；整个文件 hash 固定后完整比较 EpisodeRecord。B 的 episode_end 尚无 grade/reward，故仅用它核对终局非评分字段，不能要求 B 伪造评分事实。
+- `Runner` 可接 `attempt_harness(condition, task, seed, Attempt)`。B 配置桥使用该入口确保重试的新工作区身份；旧三参数 harness API 保留兼容。
+- `Outcome` / journal 记录宿主测得的 `initial_pass/public_pass/telemetry`，未知均保留 null。评分结果与候选报告分开。
+
+`copatch evaluate --config <配置>` 由 B 注册，C 接受如下顶层结构（路径相对配置文件）：
+
+```toml
+schema_version = 1
+run_id = "dev-check"
+output_dir = "artifacts/eval"
+provenance = "real"
+max_attempts = 1
+
+[[tasks]]
+task_id = "registered-task"
+task = "task.json"
+grader = "host-grader.json"
+family = "registered-family"
+
+[[conditions]]
+path = "frozen-condition.json"
+runtime = "local-runtime.toml"
+```
+
+每个条件使用独立 runtime；A/B/C/D、function/repo 和 Local/Hybrid 不混合归因。B 的 `evaluation_identity` 生成可核对的实际身份字段；条件不得用未校验的口头版本号代替文件、模型和接口 hash。
+
+## 四、实测与复现
+
+开发与单元测试只使用手写 fixture/合成事件；Docker 实际执行候选。没有下载正式模型、数据或正式任务镜像，也没有发送付费 API 请求。
+
+本轮 C 独立目录实际结果：最后非 Docker 回归为 **304 passed / 46 skipped**，Ruff 检查与格式检查通过；前一轮 Docker 全量为 **338 passed**（43.21 秒）。其后新增了 12 项输出/追溯/并发边界回归，并修正非法候选输出分类；最新三方代码的 Docker 总复验由 A 统一执行，因此不把 338 的中间结果冒称为最终组合结果。
+
+```bash
+uv sync --locked
+uv run ruff check src tests
+uv run ruff format --check src tests
+COPATCH_DOCKER_TESTS=1 uv run pytest -q
+```
+
+需要本机已有 `python:3.11-slim` 和 `copatch-public-pytest:dev` 开发镜像，后者为 linux/amd64。三方完整集成还需 A 的 train 依赖、B 的 Docker 开关及不可变镜像 ID，统一命令由 A 的复验报告给出。正式模型能力、正式数据质量和真实模型训练效果不由本轮测试证明。

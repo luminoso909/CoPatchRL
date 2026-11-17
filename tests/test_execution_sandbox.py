@@ -20,7 +20,7 @@ def test_bad_snapshot():
 
 
 def test_missing_docker(monkeypatch):
-    def missing(*args):
+    def missing(*args, **kwargs):
         raise FileNotFoundError("mock")
 
     monkeypatch.setattr(sandbox, "_docker", missing)
@@ -33,7 +33,7 @@ def test_missing_docker(monkeypatch):
 def test_create_failure_cleanup(monkeypatch, cleanup_fails):
     calls = []
 
-    def fake(*args):
+    def fake(*args, **kwargs):
         calls.append(args[0])
         if args[0] == "image":
             return '[{"Id":"sha256:mock","Os":"linux","Architecture":"amd64","Config":{}}]'
@@ -62,7 +62,7 @@ def test_mock_lifecycle(monkeypatch, mode):
 
     calls = []
 
-    def fake(*args):
+    def fake(*args, **kwargs):
         calls.append(args)
         if args[0] == "image":
             return '[{"Id":"sha256:mock","Os":"linux","Architecture":"amd64","Config":{}}]'
@@ -101,3 +101,39 @@ def test_mock_lifecycle(monkeypatch, mode):
     assert "--network=none" in create
     assert "--cap-drop=ALL" in create
     assert "--read-only" in create
+
+
+def test_docker_setup_obeys_absolute_deadline(monkeypatch):
+    import sys
+    import time
+
+    launch = subprocess.Popen
+    processes = []
+
+    def delayed(*args, **kwargs):
+        process = launch(
+            [sys.executable, "-c", "import time; time.sleep(10)"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        processes.append(process)
+        return process
+
+    monkeypatch.setattr(sandbox.subprocess, "Popen", delayed)
+    start = time.monotonic()
+    with pytest.raises(subprocess.TimeoutExpired):
+        sandbox._docker("image", "inspect", "fixture", deadline=start + 0.1)
+    assert time.monotonic() - start < 2
+    assert processes[0].poll() is not None
+
+
+def test_precancelled_setup_does_not_launch_docker(monkeypatch):
+    import threading
+
+    cancel = threading.Event()
+    cancel.set()
+    monkeypatch.setattr(
+        sandbox.subprocess, "Popen", lambda *args, **kwargs: pytest.fail("launched")
+    )
+    with pytest.raises(InterruptedError):
+        sandbox._docker("image", "inspect", "fixture", cancel=cancel)

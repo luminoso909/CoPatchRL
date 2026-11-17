@@ -7,6 +7,8 @@ from pathlib import Path
 
 from copatch_rl.contracts import TaskSpec
 from copatch_rl.execution.public_tests import PublicCase, PublicSuite
+from copatch_rl.execution.repository_tests import RepositorySuite, prepare
+from copatch_rl.execution.workspace import Snapshot, _hash
 
 
 def load_task(path: Path | str) -> TaskSpec:
@@ -26,6 +28,24 @@ def load_suite(path: Path | str) -> PublicSuite:
     return PublicSuite(
         data["suite_id"], data["task_id"], data["source_path"], data["function"], cases
     )
+
+
+def load_repository_suite(path: Path | str) -> RepositorySuite:
+    """Load only audited public test bytes; private oracle files are separate."""
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if set(data) != {"suite_id", "task_id", "tests", "tests_hash", "nodeids", "image_id"}:
+        raise ValueError("invalid repository suite fields")
+    files = tuple(sorted((item["path"], item["content"].encode()) for item in data["tests"]))
+    suite = RepositorySuite(
+        data["suite_id"],
+        data["task_id"],
+        files,
+        data["tests_hash"],
+        tuple(data["nodeids"]),
+        data["image_id"],
+    )
+    prepare(Snapshot("validate", (), _hash(())), suite)
+    return suite
 
 
 def snapshot_files(directory: Path | str) -> tuple[tuple[str, bytes], ...]:

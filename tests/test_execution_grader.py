@@ -114,7 +114,7 @@ def test_wrong_task_and_unfrozen():
         (b"def answer(x): return 0", "TEST_FAILED"),
         (b"def answer(", "INVALID_CODE"),
         (b"def answer(x):\n while True: pass", "TIMEOUT"),
-        (b"import os\ndef answer(x): os._exit(0)", "INFRA_ERROR"),
+        (b"import os\ndef answer(x): os._exit(0)", "TEST_FAILED"),
         (
             b"import pathlib\n"
             b"def answer(x):\n"

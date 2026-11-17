@@ -96,7 +96,7 @@ def test_unknown_status_rejected():
         summarize([row("1", status="MAYBE")])
 
 
-def test_infra_excluded_from_denominator():
+def test_infra_retained_in_primary_denominator():
     records = [
         row("1", final=True),
         row("2", status="INFRA_ERROR", final=None),
@@ -105,7 +105,7 @@ def test_infra_excluded_from_denominator():
     assert summary.tasks == 2
     assert summary.evaluated == 1
     assert summary.infra == 1
-    assert summary.final_all_pass == pytest.approx(1.0)
+    assert summary.final_all_pass == pytest.approx(0.5)
 
 
 def test_invalid_timeout_rate():

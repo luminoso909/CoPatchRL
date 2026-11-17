@@ -28,7 +28,9 @@ stage / owner：Stage 1 / A 统筹；A/B/C 各自修改归属文件。
 - [x] 三方组合无冲突；`uv lock --check`、`uv sync --locked --group train`、Ruff 和格式检查通过（102 个 Python 文件）。
 - [x] 2026-11-17 全量 Docker 验收：**711 passed，0 failed，0 skipped，30 warnings，78.28 秒**。JUnit 独立核对 tests=711、errors=0、failures=0、skipped=0；测试后无遗留 `copatch-*` 容器。
 - [x] `copatch`、`train`、`evaluate` 帮助入口验证通过；实际运行入口由自动化测试覆盖。
-- [ ] 三个 PR 合并 main、正式资产预检、`stage1-accepted`；本轮未执行。
+- [x] 三个 PR 已合并 main；合并后全量 711 项通过，C 真实题面修复后最终 743 项通过。
+- [x] 正式模型/受控数据与镜像已登记，真实接口及最小训练兼容原型见 [Stage 1 Gate](stage1_gate.md)；保留 BF16/MPS GRPO 与 FP32/MPS 内存限制。
+- [x] 真实 Main → Harness → Planner → observation/checkpoint 已通过，Stage 1 发布条件已审查；交接见 [Stage 1 Gate](stage1_gate.md)，发布以远程 `stage1-accepted` 标签确认。
 
 以下为本轮实际受测代码版本。之后的交接结果提交只修改文档，线上最终 head 与再次核验结果以三个 PR 的说明为准。
 
@@ -65,10 +67,10 @@ export COPATCH_B_DOCKER_IMAGE="$(docker image inspect --format '{{.Id}}' python:
 uv run --locked --group train pytest -q -ra --junitxml=pytest.xml
 ```
 
-## 仍属于合并后资产 Gate 的工作
+## 合并后资产 Gate 交接
 
-- 选择并固定正式 Main/Frozen Sub 模型与不可变 revision，核验许可、文件 hash、模板和设备/dtype。
-- 接入受控函数/仓库小样、镜像与 oracle 映射；验证缺陷态失败、参考恢复通过及回归覆盖。
-- 执行真实 Local 与具备凭据时的 Hybrid 请求，以及 LoRA 加载、重载和最小训练接口预检。
-- 核对 Local Teacher 与目标 Main 的 tokenizer、序列化输入和工具模板兼容性。现有 HTTP 适配仅保证应用调用；没有原生 token 和已登记 tokenizer 时明确拒绝 SFT 导出，不将重新分词的文本伪装成实际生成段。
-- 通过后由 A 发布 `stage1-accepted`。当前未合并 main、未下载正式资产、未进入 Stage 2。
+- [x] 固定 Main/Frozen Sub 模型、revision、许可、文件/模板哈希，见 [资产登记](../ASSET_REGISTRY.md)。
+- [x] 受控函数/仓库小样及镜像实跑通过，包含完整 F2P/P2P、参考恢复与回归负例。
+- [x] 真实 Local/Hybrid 调用、LoRA 加载/重载/反传和 CPU FP32 单 token 兼容原型已验证；不声称正式训练通过。
+- [x] Native Local Main 的原生 token、模板与同模型 tokenizer revision 保留；不将 HTTP 文本重分词冒充原生 SFT 生成段。
+- [x] 实际工具接线通过，具备发布 `stage1-accepted` 的条件；精确发布提交以远程标签为准。Stage 2 未启动。

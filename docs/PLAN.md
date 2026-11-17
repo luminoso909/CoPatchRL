@@ -2,7 +2,7 @@
 
 阶段以验收证据放行。完整任务、负责人和风险见 [V2.1 第 18–19 章](copatch_rl_v2.1.md#ch18)。
 
-当前处于 **Stage 1 代码审查与三方集成**。A/B/C 补齐情况、确定缺陷的修复归属、最终测试及未验证项统一记录在 [完整性审查](handoffs/stage1_completeness_review.md)，各自交接见 [A](handoffs/stage1_a.md)、[B](handoffs/stage1_b.md)、[C](handoffs/stage1_c.md)。三个 PR 尚未合并，正式资产预检与 `stage1-accepted` 尚未放行。
+Stage 1 的 A/B/C 代码已按 C → B → A 顺序合并至 main；代码完整性证据见[完整性审查](handoffs/stage1_completeness_review.md)，合并后的真实资产 Gate、设备限制和最终放行状态以 [Stage 1 Gate 交接](handoffs/stage1_gate.md)及远程 `stage1-accepted` 标签为准。Stage 2 尚未启动。
 
 | 阶段 | 工作范围 | 放行条件 |
 | --- | --- | --- |

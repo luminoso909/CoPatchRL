@@ -1,5 +1,7 @@
 # Stage 1 · B 交接
 
+> 下文保留该成员 PR 交付时的历史状态。三个 PR 已合并；合并后的资产、真实接口、最终 743 项测试与设备限制以 [Stage 1 Gate](stage1_gate.md) 为准。
+
 本轮最终三方组合验收已通过：**711 passed / 0 failed / 0 skipped**（全部 Docker 开关开启）；锁文件、Ruff 和格式检查通过。B 受测代码为 `4711878e0fc3c367977e2f22c81df9f4ce1f8def`，后续本交接结果提交只修改文档。三方审查矩阵、环境与复现命令见 [完整性审查](https://github.com/luminoso909/CoPatch-RL/blob/stage1/a-training/docs/handoffs/stage1_completeness_review.md)。最终线上 head 见 PR #3；尚未合并 main 或发布 Stage Gate。
 
 本轮按 V2.1 第 3–5、16–19 章完成 B 的代码完整性审查并补齐配置入口。所有改动仍为 Stage 1 工程实现；未合并 main、下载正式资产或启动 Stage 2。三方统一审查与测试已通过；完整项目 Gate 仍需负责人合并，并按 PLAN 执行资产预检。

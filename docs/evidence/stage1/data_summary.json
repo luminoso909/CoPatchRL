@@ -1,0 +1,176 @@
+{
+  "assertion_count": 19,
+  "benchmark_claim": "controlled source/interface preflight, not complete benchmark evaluation",
+  "dataset_revision": "77cab9055d42ab4a5c25c89a8f937096db13558e",
+  "formal_ingest": "both fixed source records passed; no training or held-out scoring",
+  "image": {
+    "base_image": "python:3.11-slim@sha256:b701198cb708b68d9413ca67d6311bd97c9389a2c5fe4da0511fc652642366cd",
+    "clean_sqlfluff_source_removed": true,
+    "dockerfile_sha256": "3affcb7dc8ca18f03c68b3b8319cb4ae4da11dbea3008fbb86ce47f3e4f42e54",
+    "image_id": "sha256:7e47cda5ed934bac7435e70fa1f2bbce8819983233bb536a563ae9280b1029e3",
+    "kind": "project_custom_full_dependency_image_not_official_image_equivalence",
+    "lock_sha256": "e62177beb91b47e4e79f23edede9af67ef6864475722947c0426ae3f343d4846",
+    "platform": "linux/amd64",
+    "sqlfluff_distribution_version": "3.2.5",
+    "tag": "copatch-stage1-sqlfluff-preflight:20261117"
+  },
+  "instance_id": "sqlfluff__sqlfluff.50a1c4b6.combine_file__19akfyic",
+  "mbpp": {
+    "negative-control": "TEST_FAILED",
+    "reference": "SUCCESS"
+  },
+  "mbpp_revision": "4bb6404fdc6cacfda99d4ac4205087b89d32030c",
+  "mbpp_task_id": 602,
+  "node_count": 6,
+  "oracle_scope": "host-only reconstruction of PUBLIC upstream tests, not unseen private tests",
+  "original_upstream_pytest_runner": "real C validate with relocated original public tests",
+  "problem_statement_preserved": true,
+  "repository_nodes": {
+    "repo-bug": [
+      {
+        "assertions": 5,
+        "case_id": "test/cli/helpers_test.py::test__cli__helpers__wrap_field_a",
+        "partition": "f2p",
+        "status": "TEST_FAILED"
+      },
+      {
+        "assertions": 3,
+        "case_id": "test/cli/helpers_test.py::test__cli__helpers__wrap_field_b",
+        "partition": "f2p",
+        "status": "TEST_FAILED"
+      },
+      {
+        "assertions": 4,
+        "case_id": "test/cli/helpers_test.py::test__cli__helpers__wrap_field_c",
+        "partition": "f2p",
+        "status": "TEST_FAILED"
+      },
+      {
+        "assertions": 4,
+        "case_id": "test/cli/helpers_test.py::test_cli__helpers__lazy_sequence",
+        "partition": "f2p",
+        "status": "TEST_FAILED"
+      },
+      {
+        "assertions": 1,
+        "case_id": "test/cli/helpers_test.py::test__cli__helpers__wrap_elem[abc-5-res0]",
+        "partition": "p2p",
+        "status": "SUCCESS"
+      },
+      {
+        "assertions": 2,
+        "case_id": "test/cli/helpers_test.py::test__cli__helpers__pad_line",
+        "partition": "p2p",
+        "status": "SUCCESS"
+      }
+    ],
+    "repo-reference-restored": [
+      {
+        "assertions": 5,
+        "case_id": "test/cli/helpers_test.py::test__cli__helpers__wrap_field_a",
+        "partition": "f2p",
+        "status": "SUCCESS"
+      },
+      {
+        "assertions": 3,
+        "case_id": "test/cli/helpers_test.py::test__cli__helpers__wrap_field_b",
+        "partition": "f2p",
+        "status": "SUCCESS"
+      },
+      {
+        "assertions": 4,
+        "case_id": "test/cli/helpers_test.py::test__cli__helpers__wrap_field_c",
+        "partition": "f2p",
+        "status": "SUCCESS"
+      },
+      {
+        "assertions": 4,
+        "case_id": "test/cli/helpers_test.py::test_cli__helpers__lazy_sequence",
+        "partition": "f2p",
+        "status": "SUCCESS"
+      },
+      {
+        "assertions": 1,
+        "case_id": "test/cli/helpers_test.py::test__cli__helpers__wrap_elem[abc-5-res0]",
+        "partition": "p2p",
+        "status": "SUCCESS"
+      },
+      {
+        "assertions": 2,
+        "case_id": "test/cli/helpers_test.py::test__cli__helpers__pad_line",
+        "partition": "p2p",
+        "status": "SUCCESS"
+      }
+    ],
+    "repo-regression": [
+      {
+        "assertions": 5,
+        "case_id": "test/cli/helpers_test.py::test__cli__helpers__wrap_field_a",
+        "partition": "f2p",
+        "status": "SUCCESS"
+      },
+      {
+        "assertions": 3,
+        "case_id": "test/cli/helpers_test.py::test__cli__helpers__wrap_field_b",
+        "partition": "f2p",
+        "status": "SUCCESS"
+      },
+      {
+        "assertions": 4,
+        "case_id": "test/cli/helpers_test.py::test__cli__helpers__wrap_field_c",
+        "partition": "f2p",
+        "status": "SUCCESS"
+      },
+      {
+        "assertions": 4,
+        "case_id": "test/cli/helpers_test.py::test_cli__helpers__lazy_sequence",
+        "partition": "f2p",
+        "status": "SUCCESS"
+      },
+      {
+        "assertions": 1,
+        "case_id": "test/cli/helpers_test.py::test__cli__helpers__wrap_elem[abc-5-res0]",
+        "partition": "p2p",
+        "status": "SUCCESS"
+      },
+      {
+        "assertions": 2,
+        "case_id": "test/cli/helpers_test.py::test__cli__helpers__pad_line",
+        "partition": "p2p",
+        "status": "TEST_FAILED"
+      }
+    ]
+  },
+  "source_validation": {
+    "decision": "accept",
+    "node_id_relocation": {
+      "test/cli/helpers_test.py::test__cli__helpers__pad_line": "public_tests/sqlfluff_helpers_test.py::test__cli__helpers__pad_line",
+      "test/cli/helpers_test.py::test__cli__helpers__wrap_elem[abc-5-res0]": "public_tests/sqlfluff_helpers_test.py::test__cli__helpers__wrap_elem[abc-5-res0]",
+      "test/cli/helpers_test.py::test__cli__helpers__wrap_field_a": "public_tests/sqlfluff_helpers_test.py::test__cli__helpers__wrap_field_a",
+      "test/cli/helpers_test.py::test__cli__helpers__wrap_field_b": "public_tests/sqlfluff_helpers_test.py::test__cli__helpers__wrap_field_b",
+      "test/cli/helpers_test.py::test__cli__helpers__wrap_field_c": "public_tests/sqlfluff_helpers_test.py::test__cli__helpers__wrap_field_c",
+      "test/cli/helpers_test.py::test_cli__helpers__lazy_sequence": "public_tests/sqlfluff_helpers_test.py::test_cli__helpers__lazy_sequence"
+    },
+    "original_test_sha256": "5adab81ccbca9201337069f911235d634934a081804ceb58acd6bc7836640b26",
+    "qa_suite_hash": "sha256:3989684b2a5c574cf3211d8559ab880cced75eaf3158cee23b2d2d248afd06d6",
+    "reasons": [],
+    "scope": "trusted public-source QA, not adversarial private grading",
+    "stages": [
+      [
+        "defect",
+        "TEST_FAILED"
+      ],
+      [
+        "reference",
+        "SUCCESS"
+      ],
+      [
+        "counterexample",
+        "TEST_FAILED"
+      ]
+    ]
+  },
+  "status": "grading_interface_preflight_passed",
+  "wrapper_modifiable_by_candidate": false,
+  "wrapper_sha256": "9a01ceba52f3273b06adf2e2fcd4b4c5a49507e9bcfad90c2ee4afe142e14b5c"
+}

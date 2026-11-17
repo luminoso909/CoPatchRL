@@ -1,0 +1,203 @@
+{
+  "schema_version": 1,
+  "scope": "stage1_protocol_probe",
+  "synthetic_model": false,
+  "benchmark_evaluation": false,
+  "optimizer_steps": 0,
+  "started_at": "2026-11-17T13:42:57.266384+00:00",
+  "checks": [
+    {
+      "check": "main.loaded_device_dtype",
+      "status": "pass",
+      "device": "mps",
+      "dtype": "bfloat16",
+      "process_peak_rss_bytes": 538607616,
+      "mps_current_allocated_bytes": 8113651200,
+      "mps_driver_allocated_bytes": 8313569280
+    },
+    {
+      "check": "main.bare_json_action",
+      "status": "pass",
+      "response": "{\"tool_name\": \"call_planner\", \"arguments\": {\"goal\": \"Create and test a function that adds two integers.\", \"task_context\": \"\"}}",
+      "stop_reason": "eos"
+    },
+    {
+      "check": "main.raw_generation_alignment",
+      "status": "pass",
+      "input_tokens": 183,
+      "generated_tokens": 33,
+      "active_tokens": 33
+    },
+    {
+      "check": "main.non_degenerate_logprobs",
+      "status": "pass",
+      "minimum_old_logprob": -1.64418363571167,
+      "nonzero_old_logprobs": 7
+    },
+    {
+      "check": "main.same_policy_logprobs",
+      "status": "fail",
+      "max_absolute_error": 0.6102008819580078,
+      "atol": 0.001,
+      "rtol": 0
+    },
+    {
+      "check": "main.differentiable_same_policy_logprobs",
+      "status": "fail",
+      "max_absolute_error": 0.2969820499420166,
+      "max_error_vs_no_grad": 0.3132188320159912,
+      "atol": 0.001,
+      "rtol": 0
+    },
+    {
+      "check": "main.lora_finite_backward",
+      "status": "pass",
+      "loss": 0.058882441371679306,
+      "trainable_tensors": 144,
+      "frozen_parameters_with_grad": [],
+      "optimizer_steps": 0,
+      "process_peak_rss_bytes": 538607616,
+      "mps_current_allocated_bytes": 8115126272,
+      "mps_driver_allocated_bytes": 10984603648
+    },
+    {
+      "check": "main.optimizer_exact_lora",
+      "status": "pass",
+      "optimizer_state_entries": 0
+    },
+    {
+      "check": "main.no_parameter_update",
+      "status": "pass"
+    },
+    {
+      "check": "main.peft_adapter_reload_exact",
+      "status": "pass",
+      "base_reload": "same_verified_frozen_base"
+    },
+    {
+      "check": "main.checkpoint_reload_exact",
+      "status": "pass",
+      "global_step": 0,
+      "optimizer_state_entries": 0,
+      "checkpoint_sha256": "6333caadc9bde5d889a01741b5b12eef75f1ab621e7051ab2cd64c0c09229a3f",
+      "python_rng_equal": true,
+      "python_rng_expected": 0.5219839097124932,
+      "python_rng_actual": 0.5219839097124932,
+      "torch_cpu_rng_equal": true,
+      "torch_mps_rng_equal": true
+    },
+    {
+      "check": "main.reloaded_forward_parity",
+      "status": "pass",
+      "max_absolute_error": 0.0,
+      "atol": 0.001
+    },
+    {
+      "check": "sub.planner.real_frozen_response",
+      "status": "pass",
+      "response": "1. Check if the function takes two arguments.\n2. Check if the function returns the sum of the two arguments.",
+      "stop_reason": "eos",
+      "elapsed_ms": 1745
+    },
+    {
+      "check": "sub.planner.main_optimizer_excludes_sub",
+      "status": "pass"
+    },
+    {
+      "check": "sub.coder.real_frozen_response",
+      "status": "pass",
+      "response": "```python\ndef add(a, b):\n    return a + b\n```",
+      "stop_reason": "eos",
+      "elapsed_ms": 806
+    },
+    {
+      "check": "sub.coder.main_optimizer_excludes_sub",
+      "status": "pass"
+    },
+    {
+      "check": "sub.reviewer.real_frozen_response",
+      "status": "pass",
+      "response": "This function takes two arguments, `a` and `b`, and returns their sum.",
+      "stop_reason": "eos",
+      "elapsed_ms": 910
+    },
+    {
+      "check": "sub.reviewer.main_optimizer_excludes_sub",
+      "status": "pass"
+    },
+    {
+      "check": "sub.loaded_device_dtype",
+      "status": "pass",
+      "device": "mps",
+      "dtype": "bfloat16"
+    }
+  ],
+  "offline_environment": {
+    "HF_HUB_OFFLINE": "1",
+    "TRANSFORMERS_OFFLINE": "1",
+    "HF_DATASETS_OFFLINE": "1",
+    "HF_HUB_DISABLE_TELEMETRY": "1"
+  },
+  "on_policy_tolerance": 0.001,
+  "lora_options": {
+    "target_modules": [
+      "q_proj",
+      "v_proj"
+    ],
+    "rank": 2,
+    "alpha": 4,
+    "dropout": 0.0
+  },
+  "script_sha256": "64d1d37f8f86a4f6eb87e009c1b1c04d78e499a680447732e6c3730edf5a9590",
+  "mps_memory_settings": {
+    "high_watermark_ratio": "1.0",
+    "low_watermark_ratio": "0.9",
+    "recommended_max_bytes": 19069665280
+  },
+  "assets": {
+    "main_qwen": {
+      "model_id": "Qwen/Qwen3-4B-Instruct-2507",
+      "revision": "cdbee75f17c01a7cc42f958dc650907174af0554",
+      "sha256": "0d4e207e73f80935be04a13a57819764d0c4b6913675c2b53243b9ef10527c4c",
+      "license": "apache-2.0"
+    },
+    "frozen_sub": {
+      "model_id": "Qwen/Qwen2.5-Coder-1.5B-Instruct",
+      "revision": "2e1fd397ee46e1388853d2af2c993145b0f1098a",
+      "sha256": "16b754d0a555ce96237433272b7cef9ce370f22b8fa7e2bf7a794286ac06ccc5",
+      "license": "apache-2.0"
+    }
+  },
+  "passed": false,
+  "elapsed_seconds": 25.108306791982614,
+  "finished_at": "2026-11-17T13:43:22.374607+00:00",
+  "runtime": {
+    "python": "3.11.16 (main, Aug 12 2026, 23:03:19) [Clang 21.0.0 (clang-2100.1.1.101)]",
+    "platform": "macOS-27.2.1-arm64-arm-64bit",
+    "packages": {
+      "torch": "2.15.0",
+      "transformers": "5.23.0",
+      "peft": "0.21.3",
+      "safetensors": "0.8.0",
+      "tokenizers": "0.23.3"
+    }
+  },
+  "module_sha256": {
+    "copatch_rl.models.local_qwen": "64b1758dabe49160d2b7f4c2ccfbf4c9d55701a1f76cede945eea8f610ecb70d",
+    "copatch_rl.training.checkpoint": "908cae111d1158eaaa957abde5fb91f68c5d61a9019cf8661071b834646b982c",
+    "copatch_rl.training.grpo_adapter": "f4849f8b27f86e13f8d524df66ffa860542e0f72e7b1b20240cec12a22d68662",
+    "copatch_rl.training.model_setup": "dca3f020fa5caaab78f406657048dcc50a0231466723844faabced96637445dc"
+  },
+  "configuration": {
+    "phase": "all",
+    "device": "mps",
+    "dtype": "bfloat16",
+    "sub_device": "mps",
+    "sub_dtype": "bfloat16",
+    "cpu_threads": 4,
+    "seed": 17,
+    "max_new_tokens": 96,
+    "timeout": 240.0
+  },
+  "raw_summary_sha256": "15c5790a98b717ca82c1185b1a4255a7e27528ac3dddc654591310c6c87e22f9"
+}

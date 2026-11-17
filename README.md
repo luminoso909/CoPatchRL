@@ -1,8 +1,8 @@
 # CoPatch-RL
 
-CoPatch-RL 研究如何让 Main Agent 根据公开代码执行反馈，动态调用 Planner、Coder 和 Reviewer。正式 Main 目标为 Qwen 4B，具体仓库、变体和 revision 待资产预检选定。三种 Sub-Agent 与 Main 底座冻结，训练阶段仅更新 Main 的 LoRA。Local 使用本地冻结 Sub-Agent 进行训练和主要对照，Hybrid 使用同一个 Main 和在线 Sub-Agent 进行应用演示及单独的迁移验证。
+CoPatch-RL 研究如何让 Main Agent 根据公开代码执行反馈，动态调用 Planner、Coder 和 Reviewer。Main 使用固定 revision 的 Qwen3-4B-Instruct-2507，三个 Local Sub-Agent 共享独立的 Qwen2.5-Coder-1.5B-Instruct 冻结权重，详见[资产登记](docs/ASSET_REGISTRY.md)。Main 底座冻结，训练阶段仅更新 Main LoRA。Local 用于训练和主要对照，Hybrid 使用同一个 Main 和在线 Sub-Agent 进行应用演示及单独的迁移验证。
 
-当前开发版本为 **Stage 1 代码审查与集成候选**：已实现运行时、Docker 执行、独立评分、数据校验、训练和评测入口。各成员通过独立 PR 交付，完整应用需要组合 A/B/C 三方代码。正式数据规划覆盖 MBPP/MBPP+ 函数题和 SWE-smith 仓库修复，SWE-Gym 为待审核候选。正式模型、数据与真实接口预检尚未放行，不能将手写任务和随机小模型测试视为正式实验成绩。
+三个 Stage 1 代码 PR 已合并至 main，运行时、Docker 执行、独立评分、数据校验、训练和评测入口可在同一版本使用。资产接口 Gate 的实测、配置限制和复现命令见 [Stage 1 交接](docs/handoffs/stage1_gate.md)。正式数据规划覆盖 MBPP/MBPP+ 函数题和 SWE-smith 仓库修复，SWE-Gym 为待审核候选。接口预检不代表 Benchmark 成绩；正式 SFT/GRPO、Dev 与 Held-out 尚未执行。
 
 ## 开发环境
 
@@ -37,13 +37,13 @@ uv run --locked --group train copatch evaluate --help
 - `evaluate --config <配置文件>`：检查冻结条件与实际内容指纹，运行 A/B/C/D 对照，保留失败与重试费用，输出逐题结果、按层/模式/种子分组的报告和 SVG。
 - 详细操作见 [应用文档](docs/demo.md)，训练数据格式见 [A 交接](docs/handoffs/stage1_a.md)，评测与可信评分边界见 [C 交接](docs/handoffs/stage1_c.md)。
 
-仓库可信评分需要宿主登记、精确覆盖 F2P/P2P 的独立 oracle。任意同进程 pytest 报告仍是诊断数据，不自动升级成可信成功。正式仓库样本的 oracle 映射、缺陷态与参考恢复须在后续资产 Gate 审核。
+仓库可信评分需要宿主登记、精确覆盖 F2P/P2P 的独立 oracle。任意同进程 pytest 报告仍是诊断数据，不自动升级成可信成功。Stage 1 已对固定 SWE-smith 小样验证完整 oracle、缺陷态、参考恢复和回归；扩大到其他样本仍需逐项审核。
 
 ## 开发入口
 
 - [V2.1 实施方案](docs/copatch_rl_v2.1.md)（优先阅读总览、第 5–7 章和第 16–19 章）
 - [功能范围与 Stage 1 接口](docs/SPEC.md)
 - [阶段门槛](docs/PLAN.md)与[模块所有权](docs/OWNERSHIP.md)
-- [架构决策](docs/ADR/0001-architecture.md)与[资产登记模板](docs/ASSET_REGISTRY.md)
+- [架构决策](docs/ADR/0001-architecture.md)与[资产登记](docs/ASSET_REGISTRY.md)
 - [仓库协作规范](AGENTS.md)
 - [Stage 1 完整性审查与集成证据](docs/handoffs/stage1_completeness_review.md)

@@ -419,6 +419,8 @@ def _execute(run, settings, identity, provenance, decisions, tasks, resume, *, b
     if state.sampler_state["cursor"] != state.global_step * run.batch_size:
         raise ValueError("training cursor differs from the checkpoint update boundary")
     prepared_tasks = {}
+    # Share frozen weights across task factories; sessions and workspaces stay independent.
+    client_cache = {}
     started = time.monotonic()
     for step in range(state.global_step, run.max_steps):
         attempt_id = f"{run.run_id}-{step}-{uuid4().hex[:8]}"
@@ -461,6 +463,7 @@ def _execute(run, settings, identity, provenance, decisions, tasks, resume, *, b
                         artifacts=run.output_dir / "episodes",
                         temperature=settings.grpo.temperature,
                         top_p=settings.grpo.top_p,
+                        client_cache=client_cache,
                     )
                 adapter, task, config = prepared_tasks[row.task_id]
                 if task.task_id != row.task_id or task.split != "train" or config.mode != "local":

@@ -44,16 +44,32 @@ from copatch_rl.training.config import HarnessSettings
 MAIN_PROMPT = """You are the Main Orchestrator for repository bug fixing. You have ZERO tools.
 Given a compact GitHub issue card and previous turn reports, output ONLY:
 1) One line starting with `diagnosis:` (concise root cause & routing decision, <= 50 words).
-2) Exactly one ```yaml fenced block defining a layered DAG over the 5 roles:
-   searcher, planner, coder, reviewer, tester.
-Hard DAG rules:
-- step numbers are consecutive starting from 1.
-- step 1 has no intra-turn refs; Turn 1 forbids prev.* refs; Turn 2/3 may ref prev.<role>
-  only if that role executed in an earlier valid turn.
-- Only readonly roles (searcher, planner, reviewer) may run in parallel in the same step;
-  coder must be alone in its step.
-- Each role appears at most once per turn; every non-final node must be referenced later.
-- The final step must be a single tester node whose ref includes coder."""
+2) Exactly one ```yaml fenced block using ONLY these exact YAML keys (`steps`, `step`, `agents`,
+   `agent`, `ref` — no `role`, `task`, or `nodes` keys, and `ref` MUST always be a YAML list):
+```yaml
+steps:
+  - step: 1
+    agents:
+      - agent: searcher
+        ref: []
+  - step: 2
+    agents:
+      - agent: coder
+        ref: [searcher]
+  - step: 3
+    agents:
+      - agent: tester
+        ref: [coder]
+```
+Hard DAG rules over the 5 roles (`searcher`, `planner`, `coder`, `reviewer`, `tester`):
+- `step` numbers are consecutive integers starting from 1; each step has ONLY `step` and `agents`.
+- Each agent item has ONLY `agent` and `ref` (a list, e.g. `[]` or `[searcher, prev.coder]`).
+- `step: 1` has no intra-turn refs; Turn 1 forbids `prev.*`; Turn 2/3 may ref `prev.<role>`
+  only if that role appears in `executed_prior_roles`.
+- Only readonly roles (`searcher`, `planner`, `reviewer`) may run in parallel in the same step;
+  `coder` must be alone in its step.
+- Each role appears at most once per turn; every non-final node MUST be referenced by a later step.
+- The final step must be a single `tester` node whose `ref` includes `coder`."""
 
 ROLE_PROMPTS: dict[Role, str] = {
     Role.SEARCHER: (

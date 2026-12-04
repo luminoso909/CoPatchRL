@@ -95,15 +95,32 @@ def _teacher_guidance(
 ) -> str:
     n_max = DIFFICULTY_NODE_CAP[difficulty]
     prior_list = ", ".join(f"prev.{r.value}" for r in sorted(prior_roles, key=lambda r: r.value))
+    if difficulty == Difficulty.EASY:
+        tier_hint = (
+            "Compact scope (<=3 nodes): e.g. Turn 1 `searcher -> coder -> tester`; "
+            "Turn 2 `reviewer(prev.coder) -> coder -> tester` or `searcher -> coder -> tester`."
+        )
+    elif difficulty == Difficulty.MEDIUM:
+        tier_hint = (
+            "Moderate scope (<=4 nodes): leverage planner/reviewer where helpful — "
+            "e.g. Turn 1 `searcher -> planner -> coder -> tester`; "
+            "Turn 2 parallel `[searcher, reviewer]` -> `coder` -> `tester`."
+        )
+    else:
+        tier_hint = (
+            "Multi-file / complex scope (<=5 nodes): leverage parallel readonly collaboration — "
+            "e.g. Turn 1 `searcher` -> parallel `[planner, reviewer]` -> `coder` -> `tester`; "
+            "Turn 2 parallel `[searcher, reviewer]` -> `planner` -> `coder` -> `tester`."
+        )
     if turn == 1:
         hint = (
-            "Choose a concise Turn 1 layered DAG tailored to the issue complexity. "
+            "Choose a Turn 1 layered DAG tailored to the issue complexity. "
             "Do NOT use any prev.* refs in Turn 1."
         )
     elif scenario == "turn2_regression_failed":
         hint = (
             "Turn 1's patch fixed the repro but broke an existing regression test. "
-            "Route Turn 2 to inspect the regression impact and repair the patch cleanly "
+            "Route Turn 2 to review regression impact and repair the patch cleanly "
             f"(available cross-turn refs: {prior_list})."
         )
     else:
@@ -116,6 +133,7 @@ def _teacher_guidance(
         f"[Teacher Offline Guidance — do NOT mention this guidance in diagnosis]\n"
         f"- Strict per-turn node cap: at most {n_max} agents in this YAML DAG "
         f"(2 <= |V| <= {n_max}).\n"
+        f"- {tier_hint}\n"
         f"- {hint}\n"
         f"- Output ONLY one `diagnosis:` line (<= 50 words) followed by one ```yaml block.\n"
         f"- Every non-final node must be referenced by a later step; coder must be alone in its "

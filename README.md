@@ -39,14 +39,70 @@ uv run copatch filter-sft --input raw_sft.jsonl --output clean_sft.jsonl --audit
 
 # 汇总 EpisodeRecord JSONL 的全部 v3 指标（Resolved / F2P / 3 项拆分拓扑率 / Token）
 uv run copatch summarize --episodes episodes.jsonl
+
+# 校验 Stage 0 冻结的 250 题 Manifest 与公开视图零泄漏
+uv run copatch verify-manifest --manifest manifests/stage0_manifest.json --prepared-dir datasets/prepared
+```
+
+## 上云执行流水线（Stage 0 → Stage 6）
+
+### 1. 本机零卡准备（已完成脚本化）
+
+```bash
+# 从冻结 Manifest 复现 250 题公开/评分视图（云端开机后同样只需执行这两句）
+uv run --with huggingface-hub --with pyarrow python scripts/download_stage0_datasets.py \
+  --from-manifest manifests/stage0_manifest.json --raw-dir datasets/raw
+uv run copatch materialize-manifest --manifest manifests/stage0_manifest.json
+
+# 第 2.5 步：100 题无容器 SFT 文本扩增（需本地 .env 配置 DEEPSEEK_API_KEY）
+uv run python scripts/generate_sft_synthetic.py --backend deepseek
+```
+
+### 2. 云端 RTX 4090（32GB vGPU）五波次运行入口
+
+```bash
+# 上机第一时间核验实机显存、sm_75+、Docker、磁盘，并打印各波次 vLLM 启动命令
+uv run python scripts/cloud_preflight.py --manifest manifests/stage0_manifest.json
+
+# Stage 2：6 题轻量快检排雷（1 题校准 + 6 题 B0 + 1 组 4 局临时 LoRA 工程预检）
+uv run python scripts/run_stage2_preflight.py --base-model /models/Qwen3-1.7B --pull-if-missing
+
+# 波次 1：B0 / B1 评测与强模型代班采 50 题真跑 SFT 示范（vLLM util=0.85）
+uv run python scripts/run_wave_eval.py --tasks grader_assets/tasks_dev.jsonl \
+  --group b0 --policy-version b0-dev --output-dir artifacts/dev_b0 --pull-if-missing
+uv run python scripts/run_wave_eval.py --tasks grader_assets/tasks_sft_real_50.jsonl \
+  --group b3 --policy-version wave1-teacher --main-backend deepseek \
+  --output-dir artifacts/wave1_teacher --extract-sft datasets/prepared/sft_real_raw.jsonl
+
+# 波次 2：合并真跑+合成样本过 5 道筛子，训出 B3 并双存 b3_sft_lora/ + b3_merged/（关 vLLM）
+cat datasets/prepared/sft_real_raw.jsonl datasets/prepared/sft_synthetic/sft_synthetic_filtered.jsonl \
+  > datasets/prepared/sft_combined_raw.jsonl
+uv run copatch filter-sft --input datasets/prepared/sft_combined_raw.jsonl \
+  --output datasets/prepared/sft_combined_clean.jsonl --audit-output datasets/prepared/sft_combined_audit.jsonl
+uv run python scripts/run_wave2_sft.py --samples datasets/prepared/sft_combined_clean.jsonl \
+  --base-model /models/Qwen3-1.7B --output-dir artifacts/wave2_b3
+
+# 波次 3：热切未合并 b3_sft_lora/ 评测 B2（--disable-adapter）与 B3（Held-out 加 --seal 封存）
+uv run python scripts/run_wave_eval.py --tasks grader_assets/tasks_dev.jsonl \
+  --group b2 --policy-version b2-dev --main-backend local \
+  --main-model /models/Qwen3-1.7B --adapter artifacts/wave2_b3/b3_sft_lora --disable-adapter \
+  --output-dir artifacts/dev_b2
+uv run python scripts/run_wave_eval.py --tasks grader_assets/tasks_dev.jsonl \
+  --group b3 --policy-version b3-dev --main-backend local \
+  --main-model /models/Qwen3-1.7B --adapter artifacts/wave2_b3/b3_sft_lora \
+  --output-dir artifacts/dev_b3
+
+# 波次 4：从封存 b3_merged/ 串行启动多轮 GRPO（vLLM util=0.45，零显存算 B3 KL，自动断点续跑）
+uv run python scripts/run_wave4_grpo.py --b3-merged artifacts/wave2_b3/b3_merged \
+  --b3-dev-summary artifacts/dev_b3/summary.json --output-dir artifacts/wave4_b4_grpo
 ```
 
 ## 本地验证与测试
 
-本机零 GPU 即可运行全套单元测试（含真实迷你 Git 仓库净化/补丁 apply 校验、`tester` 三步防假绿灯、奖励单调性穷举验证、双产物 B3 导出与微型 Qwen3 带 KL 的 GRPO 更新恢复测试）：
+本机零 GPU 即可运行全套单元测试（含真实迷你 Git 仓库净化/补丁 apply 校验、`tester` 三步防假绿灯、奖励单调性穷举验证、Stage 0 冻结清单校验、双产物 B3 导出与微型 Qwen3 带 KL 的 GRPO 更新恢复测试）：
 
 ```bash
-uv run ruff check src tests
-uv run ruff format --check src tests
+uv run ruff check src tests scripts
+uv run ruff format --check src tests scripts
 uv run pytest -q
 ```

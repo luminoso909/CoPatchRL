@@ -107,7 +107,7 @@ def validate_optimizer(model: PeftModel, optimizer: Optimizer) -> tuple[nn.Param
     return parameters
 
 
-def _parameters_digest(named_params: Sequence[tuple[str, nn.Parameter]]) -> str:
+def parameters_digest(named_params: Sequence[tuple[str, nn.Parameter]]) -> str:
     hasher = hashlib.sha256()
     for name, param in sorted(named_params, key=lambda item: item[0]):
         hasher.update(name.encode("utf-8"))
@@ -121,7 +121,7 @@ def reference_weights_digest(model: PeftModel) -> str:
     frozen = [(name, param) for name, param in model.named_parameters() if not param.requires_grad]
     if not frozen:
         raise ValueError("Model has no frozen reference parameters")
-    return _parameters_digest(frozen)
+    return parameters_digest(frozen)
 
 
 def load_main(
@@ -214,7 +214,7 @@ def export_b3_artifacts(
     lora_params = [
         (name, param) for name, param in model.named_parameters() if id(param) in trainable
     ]
-    lora_digest = _parameters_digest(lora_params)
+    lora_digest = parameters_digest(lora_params)
 
     output_dir = Path(output_dir).expanduser().resolve()
     sft_lora_dir = output_dir / "b3_sft_lora"
@@ -226,7 +226,7 @@ def export_b3_artifacts(
 
     cloned = copy.deepcopy(model).to(device="cpu")
     merged = cloned.merge_and_unload()
-    merged_digest = _parameters_digest(list(merged.named_parameters()))
+    merged_digest = parameters_digest(list(merged.named_parameters()))
     merged.save_pretrained(merged_dir, safe_serialization=True)
     if tokenizer is not None:
         tokenizer.save_pretrained(merged_dir)

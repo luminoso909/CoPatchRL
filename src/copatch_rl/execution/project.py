@@ -148,14 +148,49 @@ def _git_checked(
     return result.stdout
 
 
+def _assert_standalone_git_dir(repo_dir: Path) -> Path:
+    """Verify repo_dir owns an independent .git directory (reject linked worktrees/symlinks)."""
+    repo_root = repo_dir.expanduser().resolve()
+    git_entry = repo_root / ".git"
+    if not git_entry.exists():
+        raise SandboxError(f"not a git repository: {repo_dir}")
+    if git_entry.is_symlink() or not git_entry.is_dir():
+        raise SandboxError(
+            f"linked git worktree or non-standalone .git is not supported ({git_entry}); "
+            "pass a standalone git repository copy"
+        )
+    expected_git_dir = git_entry.resolve()
+    git_dir_raw = _git_checked(repo_root, ["rev-parse", "--git-dir"]).decode("utf-8").strip()
+    common_dir_raw = (
+        _git_checked(repo_root, ["rev-parse", "--git-common-dir"]).decode("utf-8").strip()
+    )
+    resolved_git_dir = (repo_root / git_dir_raw).resolve()
+    resolved_common_dir = (repo_root / common_dir_raw).resolve()
+    if resolved_git_dir != expected_git_dir or resolved_common_dir != expected_git_dir:
+        raise SandboxError(
+            "git metadata points outside repository root "
+            f"(git_dir={resolved_git_dir}, common_dir={resolved_common_dir})"
+        )
+    alternates = expected_git_dir / "objects" / "info" / "alternates"
+    if alternates.is_file():
+        for raw_line in alternates.read_text(encoding="utf-8", errors="replace").splitlines():
+            entry = raw_line.strip()
+            if not entry or entry.startswith("#"):
+                continue
+            alt_path = (expected_git_dir / "objects" / entry).resolve()
+            if not alt_path.is_relative_to(repo_root):
+                raise SandboxError(f"git alternates points outside repository root: {alt_path}")
+    return expected_git_dir
+
+
 def sanitize_git_history(repo_dir: Path, base_commit: str) -> str:
     """Detach HEAD at base_commit and purge all branches, tags, reflogs, and unreachable objects.
 
     Prevents sub-agents from inspecting future commits or PR solutions inside prebuilt SWE images.
+    Refuses linked worktrees or shared git metadata so external repos can never be mutated.
     Returns the resolved full 40-char base commit SHA.
     """
-    if not (repo_dir / ".git").exists():
-        raise SandboxError(f"not a git repository: {repo_dir}")
+    git_dir = _assert_standalone_git_dir(repo_dir)
     full_sha = _git_checked(repo_dir, ["rev-parse", "--verify", f"{base_commit}^{{commit}}"])
     commit_sha = full_sha.decode("utf-8").strip()
 
@@ -169,8 +204,6 @@ def sanitize_git_history(repo_dir: Path, base_commit: str) -> str:
         if ref:
             _git_checked(repo_dir, ["update-ref", "-d", ref])
 
-    git_dir_raw = _git_checked(repo_dir, ["rev-parse", "--git-dir"]).decode("utf-8").strip()
-    git_dir = (repo_dir / git_dir_raw).resolve()
     for name in _TRANSIENT_GIT_REFS:
         transient = git_dir / name
         if transient.exists():
@@ -393,6 +426,27 @@ def run_local_command(
         return CheckResult(124, "[command timed out]")
 
 
+def verify_docker_image_available(image_tag: str, *, timeout: int = 15) -> None:
+    """Verify Docker daemon is reachable and the target image exists locally."""
+    if not image_tag or not image_tag.strip():
+        raise SandboxError("Docker image tag is required for candidate execution")
+    try:
+        info = _run_process(["docker", "info", "--format", "{{.ServerVersion}}"], timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise SandboxError(f"Docker daemon is unavailable: {exc}") from exc
+    if info.returncode != 0:
+        raise SandboxError(f"Docker daemon is unavailable: {info.output.strip()}")
+    try:
+        inspect = _run_process(["docker", "image", "inspect", image_tag], timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise SandboxError(f"Could not inspect Docker image {image_tag!r}: {exc}") from exc
+    if inspect.returncode != 0:
+        raise SandboxError(
+            f"Docker image {image_tag!r} is not available locally; pull or build it first: "
+            + inspect.output.strip()
+        )
+
+
 class RepoWorkspace:
     """Isolated per-episode Git repository workspace + read-only base_commit reference."""
 
@@ -403,7 +457,7 @@ class RepoWorkspace:
         base_commit: str,
         *,
         image_tag: str | None = None,
-        use_docker: bool = False,
+        use_docker: bool = True,
         command_runner: CommandRunner | None = None,
         sanitize: bool = True,
     ) -> None:
@@ -421,10 +475,12 @@ class RepoWorkspace:
         self._lock = Lock()
 
         if not self.repo.exists():
+            _assert_standalone_git_dir(source_repo)
             shutil.copytree(source_repo, self.repo, symlinks=True)
         if sanitize:
             self.base_commit = sanitize_git_history(self.repo, base_commit)
         else:
+            _assert_standalone_git_dir(self.repo)
             full = _git_checked(self.repo, ["rev-parse", "--verify", f"{base_commit}^{{commit}}"])
             self.base_commit = full.decode("utf-8").strip()
 
@@ -562,23 +618,23 @@ class RepoWorkspace:
         readonly_repo: bool = True,
         timeout: int = 60,
     ) -> CheckResult:
-        """Run a command inside Docker or the configured local runner."""
+        """Run a candidate command inside Docker (or an explicitly injected test runner)."""
         target_repo = self.base_repo if on_base else self.repo
         if self._runner is not None:
             return self._runner(command, target_repo, self.tmp_dir, timeout, readonly_repo)
-        if self.use_docker:
-            if not self.image_tag:
-                raise SandboxError("use_docker=True requires image_tag")
-            return run_in_docker(
-                command,
-                target_repo,
-                self.tmp_dir,
-                image=self.image_tag,
-                timeout=timeout,
-                readonly_repo=readonly_repo,
+        if not self.use_docker:
+            raise SandboxError(
+                "Candidate commands must run inside Docker unless a test command_runner is injected"
             )
-        return run_local_command(
-            command, target_repo, self.tmp_dir, timeout=timeout, readonly_repo=readonly_repo
+        if not self.image_tag:
+            raise SandboxError("use_docker=True requires image_tag")
+        return run_in_docker(
+            command,
+            target_repo,
+            self.tmp_dir,
+            image=self.image_tag,
+            timeout=timeout,
+            readonly_repo=readonly_repo,
         )
 
 
@@ -735,10 +791,88 @@ def export_and_verify_patch(
     )
 
 
+def validate_regression_targets(
+    workspace: RepoWorkspace,
+    targets: Sequence[str],
+) -> list[str]:
+    """Validate tester-chosen repository test targets (paths or path::nodeid)."""
+    valid: list[str] = []
+    for raw in targets:
+        cleaned = raw.strip()
+        if not cleaned or cleaned.startswith("-"):
+            continue
+        file_part, sep, node_part = cleaned.partition("::")
+        try:
+            rel = project_path(file_part)
+        except ValueError:
+            continue
+        if any(
+            not p.exists() or p.is_symlink()
+            for p in (workspace.base_repo / rel, workspace.repo / rel)
+        ):
+            continue
+        normalized = f"{rel.as_posix()}{sep}{node_part}" if sep else rel.as_posix()
+        if normalized not in valid:
+            valid.append(normalized)
+    return valid
+
+
+def _has_existing_pass(workspace: RepoWorkspace, output: str, py: str, timeout: int) -> bool:
+    """Check that at least one passed pytest node was present before the patch."""
+    passed = {line[7:].strip() for line in output.splitlines() if line.startswith("PASSED ")}
+    files = validate_regression_targets(
+        workspace, sorted({node.split("::", 1)[0] for node in passed})
+    )
+    changed = []
+    for name in files:
+        baseline = workspace.base_repo / name
+        if baseline.is_file():
+            if baseline.read_bytes() == (workspace.repo / name).read_bytes():
+                return True
+            changed.append(name)
+    if not changed:
+        return False
+    # An edited module may contain both old and new tests. Ask pytest for its original IDs.
+    collected = workspace.run_command(
+        [py, "-m", "pytest", "--collect-only", "-q", "--color=no", *changed],
+        on_base=True,
+        timeout=timeout,
+    )
+    return collected.returncode == 0 and not passed.isdisjoint(collected.output.splitlines())
+
+
+def parse_pytest_counts(output: str) -> tuple[int, int, int]:
+    """Extract (passed, failed, errors) counts from pytest output (summary + -rA lines)."""
+    passed = 0
+    failed = 0
+    errors = 0
+    for match in re.finditer(r"(\d+)\s+passed\b", output):
+        passed = max(passed, int(match.group(1)))
+    for match in re.finditer(r"(\d+)\s+failed\b", output):
+        failed = max(failed, int(match.group(1)))
+    for match in re.finditer(r"(\d+)\s+errors?\b", output):
+        errors = max(errors, int(match.group(1)))
+
+    # Also inspect pytest -rA / verbose test status lines as a cross-check.
+    line_passed = 0
+    line_failed = 0
+    line_errors = 0
+    for raw_line in output.splitlines():
+        line = raw_line.strip()
+        if line.startswith("PASSED "):
+            line_passed += 1
+        elif line.startswith("FAILED "):
+            line_failed += 1
+        elif line.startswith("ERROR "):
+            line_errors += 1
+    return max(passed, line_passed), max(failed, line_failed), max(errors, line_errors)
+
+
 def run_tester_verification(
     workspace: RepoWorkspace,
     *,
     repro_script: str,
+    regression_targets: Sequence[str] | None = None,
     regression_cmd: list[str] | None = None,
     python_executable: str | None = None,
     timeout: int = 60,
@@ -747,7 +881,8 @@ def run_tester_verification(
 
     1. Fail-on-Base: repro script MUST fail on clean base_commit.
     2. Pass-on-Candidate: same repro script MUST pass on candidate snapshot.
-    3. Existing regression pytest: MUST collect and pass tests (no regression_failed).
+    3. Existing regression pytest: Harness invokes trusted pytest over validated repo
+       targets (or host default command) and requires >= 1 actually collected & passed test.
     """
     if not isinstance(repro_script, str) or not repro_script.strip():
         return TesterReport(
@@ -800,8 +935,24 @@ def run_tester_verification(
             candidate_result=cand_res,
         )
 
-    # Step 3: Existing regression tests on read-only candidate snapshot
-    reg_cmd = regression_cmd if regression_cmd is not None else [py, "-m", "pytest", "-q"]
+    # Step 3: Existing regression tests via trusted pytest entry + real pass-count verification
+    if regression_targets is not None:
+        validated = validate_regression_targets(workspace, regression_targets)
+        if not validated:
+            return TesterReport(
+                status=TesterStatus.NO_TESTS_COLLECTED,
+                summary="Tester provided no valid existing repository regression targets.",
+                base_result=base_res,
+                candidate_result=cand_res,
+            )
+        reg_cmd = [py, "-m", "pytest", "-rA", "--color=no", "--tb=short", *validated]
+    elif regression_cmd is not None:
+        reg_cmd = list(regression_cmd)
+        if any(Path(arg).name == "pytest" for arg in reg_cmd):
+            reg_cmd.extend(["-rA", "--color=no"])
+    else:
+        reg_cmd = [py, "-m", "pytest", "-rA", "--color=no", "--tb=short"]
+
     reg_res = workspace.run_command(reg_cmd, on_base=False, readonly_repo=True, timeout=timeout)
     if reg_res.returncode == 124:
         return TesterReport(
@@ -811,20 +962,31 @@ def run_tester_verification(
             candidate_result=cand_res,
             regression_result=reg_res,
         )
-    if reg_res.returncode == 5:
+    passed_count, failed_count, error_count = parse_pytest_counts(reg_res.output)
+    if reg_res.returncode == 5 or (
+        reg_res.returncode == 0
+        and not failed_count
+        and not error_count
+        and (not passed_count or not _has_existing_pass(workspace, reg_res.output, py, timeout))
+    ):
         return TesterReport(
             status=TesterStatus.NO_TESTS_COLLECTED,
-            summary="Regression command collected no tests (pytest exit 5).",
+            summary=(
+                "No passing baseline regression test was identified "
+                f"(exit {reg_res.returncode}, total passed={passed_count}).\n"
+                + _bounded(reg_res.output, 2000)
+            ),
             base_result=base_res,
             candidate_result=cand_res,
             regression_result=reg_res,
         )
-    if reg_res.returncode != 0:
+    if reg_res.returncode != 0 or failed_count > 0 or error_count > 0:
         return TesterReport(
             status=TesterStatus.REGRESSION_FAILED,
             summary=(
-                f"Repro passed, but existing regression tests failed (exit {reg_res.returncode}).\n"
-                + _bounded(reg_res.output, 4000)
+                f"Repro passed, but existing regression tests failed "
+                f"(exit {reg_res.returncode}, passed={passed_count}, "
+                f"failed={failed_count}, errors={error_count}).\n" + _bounded(reg_res.output, 4000)
             ),
             base_result=base_res,
             candidate_result=cand_res,
@@ -835,12 +997,43 @@ def run_tester_verification(
         status=TesterStatus.REPRO_VERIFIED_PASS,
         summary=(
             "True green light: repro failed on base_commit, passed on candidate, "
-            "and existing regression tests passed.\n" + _bounded(reg_res.output, 2000)
+            f"and regressions passed ({passed_count} passed, including a baseline test).\n"
+            + _bounded(reg_res.output, 2000)
         ),
         base_result=base_res,
         candidate_result=cand_res,
         regression_result=reg_res,
     )
+
+
+def dir_size_bytes(path: Path) -> int:
+    """Compute total regular-file bytes inside a directory tree (0 if absent)."""
+    if not path.exists():
+        return 0
+    total = 0
+    for root, _, filenames in os.walk(path):
+        for filename in filenames:
+            target = Path(root) / filename
+            try:
+                if not target.is_symlink():
+                    total += target.stat().st_size
+            except OSError:
+                continue
+    return total
+
+
+def reclaim_workspace_trees(workspace: RepoWorkspace) -> dict[str, int]:
+    """Delete rebuildable repo/base_repo/tmp trees while preserving logs, patch, and receipts."""
+    before = dir_size_bytes(workspace.root)
+    for target in (workspace.repo, workspace.base_repo, workspace.tmp_dir):
+        if target.exists():
+            shutil.rmtree(target, ignore_errors=False)
+    after = dir_size_bytes(workspace.root)
+    return {
+        "before_bytes": before,
+        "after_bytes": after,
+        "reclaimed_bytes": max(0, before - after),
+    }
 
 
 def extract_repo_from_docker_image(

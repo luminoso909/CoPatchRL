@@ -11,7 +11,14 @@ import torch
 from peft import PeftModel
 from torch import nn
 
-from copatch_rl.contracts import Difficulty, MainGeneration, RunConfig, TaskSpec, Trajectory
+from copatch_rl.contracts import (
+    Difficulty,
+    ExperimentGroup,
+    MainGeneration,
+    RunConfig,
+    TaskSpec,
+    Trajectory,
+)
 from copatch_rl.training.config import GRPOSettings
 from copatch_rl.training.model_setup import reference_weights_digest, validate_optimizer
 from copatch_rl.training.reward import compute_episode_reward
@@ -45,6 +52,23 @@ class CheckpointMetrics:
     mean_f2p: float
     mean_total_tokens: float
     updates_completed: int = 0
+    experiment_group: str | None = None
+    task_ids_sha256: str | None = None
+    total_tasks: int | None = None
+    graded_count: int | None = None
+    ungraded_instance_ids: tuple[str, ...] = ()
+
+    @property
+    def is_full_coverage(self) -> bool:
+        if self.total_tasks is None and self.graded_count is None:
+            return len(self.ungraded_instance_ids) == 0
+        if self.total_tasks is None or self.graded_count is None:
+            return False
+        return (
+            self.total_tasks > 0
+            and self.graded_count == self.total_tasks
+            and len(self.ungraded_instance_ids) == 0
+        )
 
 
 @dataclass(frozen=True)
@@ -52,7 +76,125 @@ class CheckpointSelection:
     best_candidate: CheckpointMetrics | None
     beats_b3: bool
     recommended_id: str
-    status: Literal["selected_b4", "keep_b3", "no_updated_checkpoint"]
+    status: Literal[
+        "selected_b4",
+        "keep_b3",
+        "no_updated_checkpoint",
+        "incomplete_coverage",
+        "task_set_mismatch",
+    ]
+    blocked_reason: str | None = None
+    pending_regrade_ids: tuple[str, ...] = ()
+
+
+def parse_dev_checkpoint_metrics(
+    report: dict[str, object],
+    *,
+    expected_group: ExperimentGroup,
+    expected_task_ids_sha256: str,
+    expected_total_tasks: int,
+    checkpoint_id: str = "b3",
+    updates_completed: int = 0,
+    require_full_coverage: bool = True,
+) -> CheckpointMetrics:
+    """Strictly parse and validate a Dev evaluation summary JSON (zero silent defaults)."""
+    if not isinstance(report, dict):
+        raise ValueError("Dev summary report must be a JSON object")
+    if report.get("sealed") is True:
+        raise ValueError("Cannot use a sealed report for Dev checkpoint selection")
+    raw_group = report.get("experiment_group")
+    if raw_group != expected_group.value:
+        raise ValueError(
+            f"Dev summary experiment_group mismatch: expected {expected_group.value!r}, "
+            f"got {raw_group!r}"
+        )
+
+    run_identity = report.get("run_identity")
+    if not isinstance(run_identity, dict) or run_identity.get("task_split") != "dev":
+        raise ValueError("Dev summary requires run_identity.task_split=dev")
+    if run_identity.get("experiment_group") != expected_group.value:
+        raise ValueError("Dev summary run_identity.experiment_group mismatch")
+    task_hash = run_identity.get("task_ids_sha256")
+    if not isinstance(task_hash, str) or not task_hash:
+        raise ValueError("Dev summary is missing required task_ids_sha256 (run_identity)")
+    if task_hash != expected_task_ids_sha256:
+        raise ValueError(
+            f"Dev summary task_ids_sha256 mismatch: expected {expected_task_ids_sha256}, "
+            f"got {task_hash}"
+        )
+
+    summary = report.get("summary")
+    if not isinstance(summary, dict):
+        raise ValueError("Dev summary report is missing required 'summary' object")
+
+    required_keys = (
+        "total_tasks",
+        "graded_count",
+        "resolved_count",
+        "mean_f2p_rate",
+        "mean_total_tokens",
+        "ungraded_tasks",
+    )
+    missing = [key for key in required_keys if key not in summary]
+    if missing:
+        raise ValueError(f"Dev summary is missing required field(s): {', '.join(missing)}")
+
+    total_tasks = summary["total_tasks"]
+    graded_count = summary["graded_count"]
+    resolved_count = summary["resolved_count"]
+    mean_f2p = summary["mean_f2p_rate"]
+    mean_total_tokens = summary["mean_total_tokens"]
+    raw_ungraded = summary["ungraded_tasks"]
+
+    if (
+        type(total_tasks) is not int
+        or type(graded_count) is not int
+        or type(resolved_count) is not int
+    ):
+        raise ValueError("Dev summary task/graded/resolved counts must be integers")
+    if (
+        type(mean_f2p) not in (int, float)
+        or not math.isfinite(float(mean_f2p))
+        or type(mean_total_tokens) not in (int, float)
+        or not math.isfinite(float(mean_total_tokens))
+    ):
+        raise ValueError("Dev summary mean_f2p_rate and mean_total_tokens must be finite numbers")
+    if not isinstance(raw_ungraded, list):
+        raise ValueError("Dev summary ungraded_tasks must be a list")
+    if total_tasks != expected_total_tasks:
+        raise ValueError(
+            f"Dev summary total_tasks mismatch: expected {expected_total_tasks}, got {total_tasks}"
+        )
+    if graded_count < 0 or graded_count > total_tasks or resolved_count < 0:
+        raise ValueError("Dev summary counts are out of valid bounds")
+
+    ungraded_ids: list[str] = []
+    for entry in raw_ungraded:
+        if isinstance(entry, dict) and isinstance(entry.get("instance_id"), str):
+            ungraded_ids.append(entry["instance_id"])
+        elif isinstance(entry, str):
+            ungraded_ids.append(entry)
+    ungraded_tuple = tuple(ungraded_ids)
+
+    metrics = CheckpointMetrics(
+        checkpoint_id=checkpoint_id,
+        resolved_count=resolved_count,
+        mean_f2p=float(mean_f2p),
+        mean_total_tokens=float(mean_total_tokens),
+        updates_completed=updates_completed,
+        experiment_group=expected_group.value,
+        task_ids_sha256=task_hash,
+        total_tasks=total_tasks,
+        graded_count=graded_count,
+        ungraded_instance_ids=ungraded_tuple,
+    )
+    if require_full_coverage and not metrics.is_full_coverage:
+        pending_str = ", ".join(ungraded_tuple) if ungraded_tuple else "(unknown IDs)"
+        raise ValueError(
+            f"Dev summary for {checkpoint_id} has incomplete valid-grade coverage "
+            f"({graded_count}/{total_tasks}); pending re-grade tasks: {pending_str}"
+        )
+    return metrics
 
 
 def _validate_sampling_params(turn: MainGeneration) -> float:
@@ -64,6 +206,7 @@ def _validate_sampling_params(turn: MainGeneration) -> float:
         or params.get("do_sample") is not True
         or params.get("enable_thinking") is not False
         or params.get("logprob_convention") != "behavior_temperature_full_vocab"
+        or params.get("old_logprob_source") == "aligned_full_sequence_post_sample"
         or type(temperature) not in (int, float)
         or not math.isfinite(temperature)
         or temperature <= 0
@@ -79,47 +222,68 @@ def _validate_sampling_params(turn: MainGeneration) -> float:
     return float(temperature)
 
 
+def _causal_window(
+    model: nn.Module,
+    prefix: tuple[int, ...],
+    previous: tuple[int, ...],
+    horizon: int,
+) -> torch.Tensor:
+    """Right-fill unused future positions so sampling and replay use the same BF16 kernels."""
+    if type(horizon) is not int or not 0 <= len(previous) < horizon:
+        raise ValueError("Invalid GRPO sampling horizon")
+    if len(prefix) + horizon > model.config.max_position_embeddings:
+        raise ValueError("Sampling budget exceeds Main context")
+    device = model.get_input_embeddings().weight.device
+    ids = prefix + previous + (0,) * (horizon - 1 - len(previous))
+    return torch.tensor([ids], dtype=torch.long, device=device)
+
+
 def sample_main_turn(
-    model: PeftModel,
+    model: nn.Module,
     input_ids: tuple[int, ...],
     *,
     turn: Literal[1, 2, 3],
     max_tokens: int,
     temperature: float,
-    generator: torch.Generator,
+    generator: torch.Generator | None,
+    stop_ids: set[int] | None = None,
 ) -> MainGeneration:
-    """Sample one Main turn with full-vocab temperature sampling (top_p=1.0, top_k=0)."""
+    """Draw tokens and record their logprobs directly from the full-vocabulary policy."""
     if not input_ids or max_tokens < 1 or not math.isfinite(temperature) or temperature <= 0:
         raise ValueError("Sampling needs a prefix, positive token budget and finite temperature")
-    if len(input_ids) + max_tokens > model.config.max_position_embeddings:
-        raise ValueError("Sampling budget exceeds Main context")
-    device = model.get_input_embeddings().weight.device
-    sequence = torch.tensor([input_ids], dtype=torch.long, device=device)
-    eos = model.generation_config.eos_token_id
-    stop = {eos} if isinstance(eos, int) else set(eos or [])
+    tokens = _causal_window(model, input_ids, (), max_tokens)
+    if stop_ids is None:
+        eos = model.generation_config.eos_token_id
+        stop_ids = {eos} if isinstance(eos, int) else set(eos or [])
     generated: list[int] = []
-    old: list[float] = []
+    old_logprobs: list[float] = []
     was_training = model.training
     model.eval()
     try:
         with torch.inference_mode():
-            for _ in range(max_tokens):
-                logits = model(input_ids=sequence, use_cache=False).logits[0, -1].float()
-                logprobs = torch.log_softmax(logits / temperature, dim=-1)
-                probs = logprobs.exp().to(generator.device)
+            for pos in range(max_tokens):
+                # The causal mask hides every future/filler token. Exclude prompt logits
+                # from the vocabulary projection both here and in teacher-forced replay.
+                scores = model(input_ids=tokens, logits_to_keep=max_tokens, use_cache=False).logits
+                logprobs = torch.log_softmax(scores[0, pos].float() / temperature, dim=-1)
+                del scores
+                probs = logprobs.exp()
+                if generator is not None:
+                    probs = probs.to(generator.device)
                 token = int(torch.multinomial(probs, 1, generator=generator).item())
                 generated.append(token)
-                old.append(float(logprobs[token].item()))
-                if token in stop:
+                old_logprobs.append(float(logprobs[token].item()))
+                if token in stop_ids or pos + 1 == max_tokens:
                     break
-                sequence = torch.cat((sequence, sequence.new_tensor([[token]])), dim=1)
+                tokens[0, len(input_ids) + pos] = token
     finally:
         model.train(was_training)
+
     return MainGeneration(
         turn=turn,
         input_ids=input_ids,
         generated_ids=tuple(generated),
-        old_logprobs=tuple(old),
+        old_logprobs=tuple(old_logprobs),
         loss_mask=(True,) * len(generated),
         generation_params={
             "temperature": float(temperature),
@@ -129,22 +293,24 @@ def sample_main_turn(
             "enable_thinking": False,
             "grpo_eligible": True,
             "logprob_convention": "behavior_temperature_full_vocab",
+            "old_logprob_source": "sampling_step",
+            "sampling_horizon": max_tokens,
         },
     )
 
 
 def main_logprobs(model: nn.Module, turn: MainGeneration) -> torch.Tensor:
-    """Recompute active Main token logprobs with the exact untruncated sampling distribution."""
+    """Teacher-force the actual prefix at each sampled position in one causal forward."""
     temperature = _validate_sampling_params(turn)
-    device = model.get_input_embeddings().weight.device
-    tokens = torch.tensor([turn.input_ids + turn.generated_ids], device=device)
-    mask = torch.tensor(turn.loss_mask, dtype=torch.bool, device=device)
-    logits = model(input_ids=tokens, attention_mask=torch.ones_like(tokens), use_cache=False).logits
-    start = len(turn.input_ids) - 1
-    scores = logits[0, start:-1][mask].float() / temperature
+    n = len(turn.generated_ids)
+    horizon = turn.generation_params.get("sampling_horizon", n)
+    tokens = _causal_window(model, turn.input_ids, turn.generated_ids[:-1], horizon)
+    mask = torch.tensor(turn.loss_mask, dtype=torch.bool, device=tokens.device)
+    logits = model(input_ids=tokens, logits_to_keep=horizon, use_cache=False).logits
+    scores = logits[0, :n][mask].float() / temperature
     if not torch.isfinite(scores).all():
         raise ValueError("Nonfinite Main logits at an active token")
-    target = tokens[0, start + 1 :][mask].unsqueeze(1)
+    target = tokens.new_tensor(turn.generated_ids)[mask].unsqueeze(1)
     return torch.log_softmax(scores, dim=-1).gather(1, target).squeeze(1)
 
 
@@ -413,7 +579,24 @@ def select_best_checkpoint(
     b3_metrics: CheckpointMetrics,
     candidates: Sequence[CheckpointMetrics],
 ) -> CheckpointSelection:
-    """Select B4 from updated checkpoints by (resolved, mean_f2p, -mean_total_tokens) vs B3."""
+    """Select B4 from updated checkpoints by (resolved, mean_f2p, -mean_total_tokens) vs B3.
+
+    Refuses automatic selection if B3 or any updated candidate has incomplete valid-grade
+    coverage or mismatched frozen Dev task sets.
+    """
+    if not b3_metrics.is_full_coverage:
+        return CheckpointSelection(
+            best_candidate=None,
+            beats_b3=False,
+            recommended_id=b3_metrics.checkpoint_id,
+            status="incomplete_coverage",
+            blocked_reason=(
+                f"Baseline {b3_metrics.checkpoint_id} has incomplete Dev coverage "
+                f"({b3_metrics.graded_count}/{b3_metrics.total_tasks})"
+            ),
+            pending_regrade_ids=b3_metrics.ungraded_instance_ids,
+        )
+
     updated_only = [item for item in candidates if item.updates_completed > 0]
     if not updated_only:
         return CheckpointSelection(
@@ -421,6 +604,58 @@ def select_best_checkpoint(
             beats_b3=False,
             recommended_id=b3_metrics.checkpoint_id,
             status="no_updated_checkpoint",
+        )
+
+    # Verify frozen Dev task set identity matches across B3 and all updated candidates.
+    for item in updated_only:
+        if (
+            b3_metrics.task_ids_sha256 is not None or item.task_ids_sha256 is not None
+        ) and item.task_ids_sha256 != b3_metrics.task_ids_sha256:
+            return CheckpointSelection(
+                best_candidate=None,
+                beats_b3=False,
+                recommended_id=b3_metrics.checkpoint_id,
+                status="task_set_mismatch",
+                blocked_reason=(
+                    f"Candidate {item.checkpoint_id} task_ids_sha256 ({item.task_ids_sha256}) "
+                    f"differs from baseline {b3_metrics.checkpoint_id} "
+                    f"({b3_metrics.task_ids_sha256})"
+                ),
+            )
+        if (
+            b3_metrics.total_tasks is not None
+            and item.total_tasks is not None
+            and item.total_tasks != b3_metrics.total_tasks
+        ):
+            return CheckpointSelection(
+                best_candidate=None,
+                beats_b3=False,
+                recommended_id=b3_metrics.checkpoint_id,
+                status="task_set_mismatch",
+                blocked_reason=(
+                    f"Candidate {item.checkpoint_id} total_tasks ({item.total_tasks}) "
+                    f"differs from baseline ({b3_metrics.total_tasks})"
+                ),
+            )
+
+    # Refuse automatic selection if any updated candidate lacks 100% valid-grade coverage.
+    incomplete = [item for item in updated_only if not item.is_full_coverage]
+    if incomplete:
+        pending_ids: list[str] = []
+        for item in incomplete:
+            for tid in item.ungraded_instance_ids:
+                if tid not in pending_ids:
+                    pending_ids.append(tid)
+        details = ", ".join(
+            f"{item.checkpoint_id}({item.graded_count}/{item.total_tasks})" for item in incomplete
+        )
+        return CheckpointSelection(
+            best_candidate=None,
+            beats_b3=False,
+            recommended_id=b3_metrics.checkpoint_id,
+            status="incomplete_coverage",
+            blocked_reason=f"Incomplete Dev coverage on candidate checkpoint(s): {details}",
+            pending_regrade_ids=tuple(pending_ids),
         )
 
     def _rank_key(item: CheckpointMetrics) -> tuple[int, float, float]:

@@ -10,6 +10,7 @@ from copatch_rl.execution.project import (
     RepoWorkspace,
     SandboxError,
     export_and_verify_patch,
+    run_local_command,
     run_tester_verification,
     sanitize_git_history,
     verify_clean_git_history,
@@ -64,7 +65,9 @@ def _create_mini_repo(root: Path) -> tuple[Path, str, str]:
 
 def test_role_tool_permission_matrix_and_zero_tool_main(tmp_path: Path) -> None:
     origin, base_sha, _ = _create_mini_repo(tmp_path)
-    ws = RepoWorkspace(tmp_path / "run", origin, base_sha)
+    ws = RepoWorkspace(
+        tmp_path / "run", origin, base_sha, use_docker=False, command_runner=run_local_command
+    )
 
     # Main has zero tools
     for tool_name in ("Read", "Write", "Edit", "Glob", "Grep", "Bash"):
@@ -107,7 +110,14 @@ def test_sanitize_git_history_purges_future_commits_branches_tags_and_reflogs(
     tmp_path: Path,
 ) -> None:
     origin, base_sha, future_sha = _create_mini_repo(tmp_path)
-    ws = RepoWorkspace(tmp_path / "run", origin, base_sha, sanitize=True)
+    ws = RepoWorkspace(
+        tmp_path / "run",
+        origin,
+        base_sha,
+        sanitize=True,
+        use_docker=False,
+        command_runner=run_local_command,
+    )
 
     verify_clean_git_history(ws.repo, base_sha, forbidden_commits=(future_sha,))
     assert _git(ws.repo, "rev-parse", "HEAD") == base_sha
@@ -128,7 +138,9 @@ def test_patch_export_includes_new_modified_deleted_files_and_verifies_real_appl
     tmp_path: Path,
 ) -> None:
     origin, base_sha, _ = _create_mini_repo(tmp_path)
-    ws = RepoWorkspace(tmp_path / "run", origin, base_sha)
+    ws = RepoWorkspace(
+        tmp_path / "run", origin, base_sha, use_docker=False, command_runner=run_local_command
+    )
 
     # 1. Clean unchanged workspace -> verified empty patch
     empty_art = export_and_verify_patch(ws, "mini__1")
@@ -178,7 +190,9 @@ def test_patch_export_includes_new_modified_deleted_files_and_verifies_real_appl
 
 def test_tester_three_step_anti_false_green_state_machine(tmp_path: Path) -> None:
     origin, base_sha, _ = _create_mini_repo(tmp_path)
-    ws = RepoWorkspace(tmp_path / "run", origin, base_sha)
+    ws = RepoWorkspace(
+        tmp_path / "run", origin, base_sha, use_docker=False, command_runner=run_local_command
+    )
 
     # 1. Weak repro script that passes on unpatched base_commit -> REPRO_DID_NOT_FAIL_ON_BASE
     weak_repro = "from calc import mul\nassert mul(2, 3) == 6\n"
@@ -222,3 +236,26 @@ def test_tester_three_step_anti_false_green_state_machine(tmp_path: Path) -> Non
     r_ro = run_tester_verification(ws, repro_script=mutating_repro)
     assert r_ro.status == TesterStatus.REPRO_VERIFIED_PASS
     assert not (ws.repo / "sneaky.txt").exists()
+
+
+def test_tester_requires_a_passing_baseline_test(tmp_path: Path) -> None:
+    repo, sha, _ = _create_mini_repo(tmp_path)
+    ws = RepoWorkspace(
+        tmp_path / "run", repo, sha, use_docker=False, command_runner=run_local_command
+    )
+    ws.edit_file("calc.py", "return a - b  # bug", "return a + b")
+    repro = "from calc import add\nassert add(2, 3) == 5"
+    extra_test = "def test_new():\n    assert True\n"
+    ws.write_file("test_new.py", extra_test)
+    ws.write_file("test_calc.py", extra_test)
+
+    for targets in (["test_new.py"], ["test_calc.py::test_new"], None):
+        result = run_tester_verification(ws, repro_script=repro, regression_targets=targets)
+        assert result.status == TesterStatus.NO_TESTS_COLLECTED
+
+    # Adding another test to an existing module does not invalidate the original test.
+    original = (ws.base_repo / "test_calc.py").read_text()
+    ws.write_file("test_calc.py", original + "\n" + extra_test)
+    assert (
+        run_tester_verification(ws, repro_script=repro).status == TesterStatus.REPRO_VERIFIED_PASS
+    )

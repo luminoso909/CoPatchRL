@@ -135,6 +135,31 @@ def _probe_docker() -> tuple[bool, str]:
     return True, proc.stdout.strip()
 
 
+def measure_docker_disk_usage() -> dict[str, object] | None:
+    """Measure Docker image/container/volume disk usage via `docker system df`."""
+    try:
+        proc = subprocess.run(
+            ["docker", "system", "df", "--format", "{{json .}}"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+    except OSError:
+        return None
+    if proc.returncode != 0:
+        return None
+    rows: list[dict[str, object]] = []
+    for line in proc.stdout.splitlines():
+        if not line.strip():
+            continue
+        try:
+            rows.append(json.loads(line))
+        except json.JSONDecodeError:
+            continue
+    return {"entries": rows}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Cloud 4090 preflight and vLLM launch helper.")
     parser.add_argument("--manifest", type=Path, default=Path("manifests/stage0_manifest.json"))
@@ -184,6 +209,7 @@ def main(argv: list[str] | None = None) -> int:
         "gpus": [asdict(g) for g in gpus],
         "docker_ok": docker_ok,
         "docker_info": docker_info,
+        "docker_disk_usage": measure_docker_disk_usage() if docker_ok else None,
         "disk_free_gb": free_gb,
         "disk_ok": disk_ok,
         "manifest_ok": manifest_ok,

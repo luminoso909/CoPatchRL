@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sys
 from pathlib import Path
 
 from copatch_rl.execution.grader import load_grader_extras, make_container_grader
@@ -44,6 +45,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--device", choices=["auto", "cpu", "cuda", "mps"], default="cuda")
     parser.add_argument("--pull-if-missing", action="store_true")
     parser.add_argument("--grade-timeout", type=int, default=300)
+    parser.add_argument(
+        "--keep-workspaces",
+        action="store_true",
+        help="Keep settled repo/base_repo trees on disk instead of reclaiming.",
+    )
     args = parser.parse_args(argv)
 
     tasks = load_tasks_jsonl(args.tasks)
@@ -76,9 +82,17 @@ def main(argv: list[str] | None = None) -> int:
         settings=settings,
         output_dir=args.output_dir,
         device=args.device,
+        reclaim_workspaces=not args.keep_workspaces,
     )
     print(json.dumps(report, ensure_ascii=False, indent=2))
-    return 0 if report["all_engineering_checks_passed"] else 1
+    if not report["all_engineering_checks_passed"]:
+        reasons = report.get("failure_reasons", [])
+        if isinstance(reasons, list) and reasons:
+            print("Stage 2 preflight failed:", file=sys.stderr)
+            for reason in reasons:
+                print(f"  - {reason}", file=sys.stderr)
+        return 1
+    return 0
 
 
 if __name__ == "__main__":

@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from threading import Lock
@@ -105,10 +107,10 @@ ROLE_PROMPTS: dict[Role, str] = {
         "You are tester (read-only reproduction & regression verifier). "
         "Allowed tools: Read, Glob, Grep, Bash. Never edit repository files. "
         "Craft a minimal Python repro script that fails on base_commit and passes after the fix, "
-        "plus the relevant pytest regression command. Return one JSON object per step: "
-        "either a tool call or "
+        "plus relevant repository pytest target paths (e.g. ['tests/test_mod.py']). "
+        "Return one JSON object per step: either a tool call or "
         '{"tool":"finish","repro_script":"<python code>",'
-        '"regression_cmd":["python","-m","pytest","-q","..."],"report":"<summary>"}.'
+        '"regression_targets":["tests/..."],"report":"<summary>"}.'
     ),
 }
 
@@ -143,7 +145,89 @@ class SubAgentOutput:
     role: Role
     report: str
     repro_script: str = ""
-    regression_cmd: list[str] | None = None
+    regression_targets: list[str] | None = None
+
+
+_PYTEST_VALUE_FLAGS = frozenset(
+    {"-k", "-m", "-o", "-c", "-n", "--maxfail", "--rootdir", "--tb", "--durations", "-W"}
+)
+_PYTEST_DISALLOWED_FLAGS = frozenset(
+    {"--version", "-V", "--help", "-h", "--collect-only", "--co", "--fixtures"}
+)
+
+
+def _extract_tester_regression_targets(action: dict[str, object]) -> list[str] | None:
+    """Extract validated-intent regression targets from tester finish payload.
+
+    Rejects arbitrary non-pytest shell commands by returning an empty target list
+    (which forces TesterStatus.NO_TESTS_COLLECTED rather than executing untrusted argv).
+    """
+    if "regression_targets" in action and action["regression_targets"] is not None:
+        raw_targets = action["regression_targets"]
+        if isinstance(raw_targets, list) and all(isinstance(item, str) for item in raw_targets):
+            return [str(item) for item in raw_targets]
+        return []
+
+    if "regression_cmd" not in action or action["regression_cmd"] is None:
+        return None
+
+    raw_cmd = action["regression_cmd"]
+    if (
+        not isinstance(raw_cmd, list)
+        or not raw_cmd
+        or not all(isinstance(item, str) for item in raw_cmd)
+    ):
+        return []
+
+    cmd = [str(item).strip() for item in raw_cmd]
+    pytest_idx: int | None = None
+    for idx, token in enumerate(cmd):
+        if token == "pytest" or token.endswith("/pytest"):
+            pytest_idx = idx
+            break
+    if pytest_idx is None:
+        # Non-pytest arbitrary command (e.g. ["python", "-c", "pass"] or ["true"]) -> reject!
+        return []
+
+    targets: list[str] = []
+    saw_filter_or_meta = False
+    skip_next = False
+    for token in cmd[pytest_idx + 1 :]:
+        if skip_next:
+            skip_next = False
+            continue
+        if not token:
+            continue
+        if token in _PYTEST_DISALLOWED_FLAGS:
+            return []
+        if token in _PYTEST_VALUE_FLAGS:
+            saw_filter_or_meta = True
+            skip_next = True
+            continue
+        if token.startswith("-"):
+            if token.startswith(("-k", "-m", "-o", "-c", "--tb=", "--maxfail=")):
+                saw_filter_or_meta = True
+            continue
+        targets.append(token)
+
+    if targets:
+        return targets
+    if saw_filter_or_meta:
+        return []
+    return None
+
+
+def estimate_prompt_tokens(model: Model, system: str, prompt: str) -> int:
+    """Estimate input prompt tokens accurately via model.count_tokens or a conservative bound."""
+    counter = getattr(model, "count_tokens", None)
+    if callable(counter):
+        count = int(counter(system, prompt))
+        if count < 0:
+            raise ValueError("Model token counter returned a negative count")
+        return count
+    total_bytes = len(system.encode("utf-8")) + len(prompt.encode("utf-8"))
+    # For optional APIs without a tokenizer, reserve one token per UTF-8 byte plus chat framing.
+    return total_bytes + 32
 
 
 @dataclass(frozen=True)
@@ -197,6 +281,8 @@ class Journal:
         self.task_timeout_s = task_timeout_s
         self.prompt_tokens = 0
         self.completion_tokens = 0
+        self._inflight_reserved = 0
+        self._inflight_calls = 0
         self._started_monotonic = time.monotonic()
         self._lock = Lock()
 
@@ -225,15 +311,63 @@ class Journal:
             for line, raw in enumerate(stream, 1):
                 db.execute("INSERT INTO events VALUES (?, ?)", (line, json.loads(raw)["kind"]))
 
-    def allowance(self, per_call: int, calls: int = 1) -> int:
+    def allowance(self, per_call: int, calls: int = 1, *, input_tokens: int = 0) -> int:
+        if per_call < 1 or calls < 1 or input_tokens < 0:
+            raise ValueError("allowance requires positive per_call/calls and non-negative input")
         if self.elapsed_s >= self.task_timeout_s:
             raise BudgetExhausted("per-task wall-clock timeout reached")
         with self._lock:
-            remaining = self.task_token_budget - (self.prompt_tokens + self.completion_tokens)
-        cap = min(per_call, remaining // calls)
+            remaining = (
+                self.task_token_budget
+                - (self.prompt_tokens + self.completion_tokens)
+                - self._inflight_reserved
+            )
+        slot = remaining // calls
+        cap = min(per_call, slot - input_tokens)
+        if cap < 1 and calls > 1:
+            cap = min(per_call, remaining - input_tokens)
         if cap < 1:
             raise BudgetExhausted("unified per-task token budget exhausted")
         return cap
+
+    @contextmanager
+    def reserve_call(
+        self,
+        model: Model,
+        system: str,
+        prompt: str,
+        *,
+        max_output_tokens: int,
+        concurrent_siblings: int = 1,
+    ) -> Iterator[int]:
+        """Atomically reserve estimated input + granted output budget across concurrent calls."""
+        if max_output_tokens < 1 or concurrent_siblings < 1:
+            raise ValueError("reserve_call requires positive max_output_tokens and siblings")
+        if self.elapsed_s >= self.task_timeout_s:
+            raise BudgetExhausted("per-task wall-clock timeout reached")
+        input_est = estimate_prompt_tokens(model, system, prompt)
+        with self._lock:
+            available = (
+                self.task_token_budget
+                - (self.prompt_tokens + self.completion_tokens)
+                - self._inflight_reserved
+            )
+            unreserved_siblings = max(1, concurrent_siblings - self._inflight_calls)
+            slot = available // unreserved_siblings
+            output_limit = min(max_output_tokens, slot - input_est)
+            if output_limit < 1 and unreserved_siblings > 1:
+                output_limit = min(max_output_tokens, available - input_est)
+            if output_limit < 1:
+                raise BudgetExhausted("unified per-task token budget exhausted")
+            reserved = input_est + output_limit
+            self._inflight_reserved += reserved
+            self._inflight_calls += 1
+        try:
+            yield output_limit
+        finally:
+            with self._lock:
+                self._inflight_reserved = max(0, self._inflight_reserved - reserved)
+                self._inflight_calls = max(0, self._inflight_calls - 1)
 
     def generate(
         self, model: Model, requests: list[tuple[str, str, str]], limit: int
@@ -291,6 +425,9 @@ class Journal:
         limit: int,
         temperature: float,
         generator: object | None = None,
+        episode_id: str | None = None,
+        group_id: str | None = None,
+        policy_version: str | None = None,
     ) -> SampledReply:
         started_at, start = time.time(), time.monotonic()
         try:
@@ -331,6 +468,20 @@ class Journal:
             **asdict(sampled.reply),
             sampling_params=sampled.generation.generation_params,
         )
+        gen = sampled.generation
+        self.add(
+            "main_generation",
+            episode_id=episode_id,
+            group_id=group_id,
+            policy_version=policy_version,
+            turn=gen.turn,
+            model=sampled.reply.model,
+            input_ids=list(gen.input_ids),
+            generated_ids=list(gen.generated_ids),
+            old_logprobs=list(gen.old_logprobs),
+            loss_mask=list(gen.loss_mask),
+            generation_params=dict(gen.generation_params),
+        )
         return sampled
 
 
@@ -365,6 +516,27 @@ class EpisodeMemory:
     def latest_view(self) -> dict[str, object] | None:
         with self._lock:
             return dict(self.views[-1]) if self.views else None
+
+    def main_views(self) -> list[dict[str, object]]:
+        """Full turn history (including node_reports) visible only to the Main orchestrator."""
+        with self._lock:
+            return [dict(view) for view in self.views]
+
+    def worker_shared_view(self) -> dict[str, object] | None:
+        """Minimal cross-turn status view for workers (strips unreferenced node_reports)."""
+        with self._lock:
+            if not self.views:
+                return None
+            latest = self.views[-1]
+            return {
+                "turn": latest["turn"],
+                "dag_valid": latest["dag_valid"],
+                "error_type": latest["error_type"],
+                "error_detail": latest["error_detail"],
+                "tester_status": latest["tester_status"],
+                "tester_summary": latest["tester_summary"],
+                "diff_stat": latest["diff_stat"],
+            }
 
     def record_turn(
         self,
@@ -420,6 +592,7 @@ def _run_sub_agent(
     turn_reports: dict[Role, str],
     settings: HarnessSettings,
     concurrent_siblings: int = 1,
+    active_siblings_counter: tuple[Lock, list[int]] | None = None,
 ) -> SubAgentOutput:
     """Execute one sub-agent node inside a bounded short-step ReAct loop."""
     role = node.agent
@@ -437,7 +610,7 @@ def _run_sub_agent(
         "intra_turn_refs": intra_refs,
         "cross_turn_refs": cross_refs,
         "self_memory": memory.self_memory(role),
-        "previous_view": memory.latest_view(),
+        "previous_view": memory.worker_shared_view(),
         "diff_stat": workspace.diff_stat(),
         "history": [],
     }
@@ -452,8 +625,20 @@ def _run_sub_agent(
         state["inner_steps_left"] = max_steps - inner_step + 1
         state["history"] = history[-6:]
         prompt = json.dumps(state, ensure_ascii=False)
-        limit = journal.allowance(settings.sub_max_tokens, calls=concurrent_siblings)
-        (reply,) = journal.generate(sub_model, [(role.value, system, prompt)], limit)
+        if active_siblings_counter is not None:
+            counter_lock, counter_val = active_siblings_counter
+            with counter_lock:
+                live_siblings = max(1, counter_val[0])
+        else:
+            live_siblings = concurrent_siblings
+        with journal.reserve_call(
+            sub_model,
+            system,
+            prompt,
+            max_output_tokens=settings.sub_max_tokens,
+            concurrent_siblings=live_siblings,
+        ) as limit:
+            (reply,) = journal.generate(sub_model, [(role.value, system, prompt)], limit)
         last_text = reply.text.strip()
         try:
             action = json_object(reply.text)
@@ -471,11 +656,8 @@ def _run_sub_agent(
             report = raw_report.strip() if isinstance(raw_report, str) else ""
             raw_repro = action.get("repro_script") if role == Role.TESTER else ""
             repro_script = raw_repro if isinstance(raw_repro, str) else ""
-            raw_reg = action.get("regression_cmd") if role == Role.TESTER else None
-            regression_cmd = (
-                [str(item) for item in raw_reg]
-                if isinstance(raw_reg, list) and all(isinstance(item, str) for item in raw_reg)
-                else None
+            regression_targets = (
+                _extract_tester_regression_targets(action) if role == Role.TESTER else None
             )
             journal.add(
                 "sub_finish",
@@ -488,7 +670,7 @@ def _run_sub_agent(
                 role=role,
                 report=report,
                 repro_script=repro_script,
-                regression_cmd=regression_cmd,
+                regression_targets=regression_targets,
             )
 
         try:
@@ -563,26 +745,31 @@ def _execute_dag_turn(
                 tester_output = result
         else:
             # Rule 3 guarantees multi-agent layers contain only readonly roles on the same tree.
-            with ThreadPoolExecutor(max_workers=len(layer.agents)) as pool:
-                futures = [
-                    (
-                        node,
-                        pool.submit(
-                            _run_sub_agent,
-                            node=node,
-                            turn=turn,
-                            issue_card=issue_card,
-                            workspace=workspace,
-                            sub_model=sub_model,
-                            journal=journal,
-                            memory=memory,
-                            turn_reports=dict(turn_reports),
-                            settings=settings,
-                            concurrent_siblings=len(layer.agents),
-                        ),
+            active_lock = Lock()
+            active_count = [len(layer.agents)]
+            turn_reports_snapshot = dict(turn_reports)
+
+            def _run_sibling(sibling_node: DAGNode) -> SubAgentOutput:
+                try:
+                    return _run_sub_agent(
+                        node=sibling_node,
+                        turn=turn,
+                        issue_card=issue_card,
+                        workspace=workspace,
+                        sub_model=sub_model,
+                        journal=journal,
+                        memory=memory,
+                        turn_reports=turn_reports_snapshot,
+                        settings=settings,
+                        concurrent_siblings=len(layer.agents),
+                        active_siblings_counter=(active_lock, active_count),
                     )
-                    for node in layer.agents
-                ]
+                finally:
+                    with active_lock:
+                        active_count[0] = max(0, active_count[0] - 1)
+
+            with ThreadPoolExecutor(max_workers=len(layer.agents)) as pool:
+                futures = [(node, pool.submit(_run_sibling, node)) for node in layer.agents]
                 for node, future in futures:
                     result = future.result()
                     turn_reports[node.agent] = result.report
@@ -591,11 +778,8 @@ def _execute_dag_turn(
     verification = run_tester_verification(
         workspace,
         repro_script=tester_output.repro_script,
-        regression_cmd=(
-            tester_output.regression_cmd
-            if tester_output.regression_cmd is not None
-            else default_regression_cmd
-        ),
+        regression_targets=tester_output.regression_targets,
+        regression_cmd=default_regression_cmd,
     )
     journal.add(
         "tester_verify",
@@ -690,7 +874,7 @@ def run_episode(
                         "max_turns": settings.max_turns,
                         "issue": issue_card,
                         "executed_prior_roles": sorted(role.value for role in prior_roles),
-                        "history_views": memory.views,
+                        "history_views": memory.main_views(),
                         "diff_stat": workspace.diff_stat(),
                         "tokens_remaining": max(
                             0, settings.task_token_budget - journal.total_tokens_used
@@ -698,24 +882,32 @@ def run_episode(
                     },
                     ensure_ascii=False,
                 )
-                limit = journal.allowance(settings.main_max_tokens)
-                if sample_for_grpo:
-                    sampled = journal.sample_main(
-                        main_model,  # type: ignore[arg-type]
-                        MAIN_PROMPT,
-                        main_context,
-                        turn=turn_lit,
-                        limit=limit,
-                        temperature=grpo_temperature,
-                        generator=grpo_generator,
-                    )
-                    raw_output = sampled.reply.text
-                    main_generations.append(sampled.generation)
-                else:
-                    (reply,) = journal.generate(
-                        main_model, [(Role.MAIN.value, MAIN_PROMPT, main_context)], limit
-                    )
-                    raw_output = reply.text
+                with journal.reserve_call(
+                    main_model,
+                    MAIN_PROMPT,
+                    main_context,
+                    max_output_tokens=settings.main_max_tokens,
+                ) as limit:
+                    if sample_for_grpo:
+                        sampled = journal.sample_main(
+                            main_model,  # type: ignore[arg-type]
+                            MAIN_PROMPT,
+                            main_context,
+                            turn=turn_lit,
+                            limit=limit,
+                            temperature=grpo_temperature,
+                            generator=grpo_generator,
+                            episode_id=episode_id,
+                            group_id=group_id,
+                            policy_version=config.policy_version,
+                        )
+                        raw_output = sampled.reply.text
+                        main_generations.append(sampled.generation)
+                    else:
+                        (reply,) = journal.generate(
+                            main_model, [(Role.MAIN.value, MAIN_PROMPT, main_context)], limit
+                        )
+                        raw_output = reply.text
                 validation = parse_and_validate_dag(raw_output, turn=turn, prior_roles=prior_roles)
             main_contexts.append(main_context)
             prior_roles_by_turn.append(tuple(sorted(prior_roles, key=lambda r: r.value)))

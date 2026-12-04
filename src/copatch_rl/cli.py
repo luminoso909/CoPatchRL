@@ -24,7 +24,7 @@ from copatch_rl.contracts import (
     TaskSpec,
     TesterStatus,
 )
-from copatch_rl.execution.project import RepoWorkspace
+from copatch_rl.execution.project import RepoWorkspace, verify_docker_image_available
 from copatch_rl.manifest import (
     DEFAULT_SWE_GYM_REPOS,
     DatasetSourceRecord,
@@ -41,13 +41,59 @@ from copatch_rl.training.config import HarnessSettings
 from copatch_rl.training.sft import filter_sft_samples
 
 
-def summarize_episodes(episodes: Sequence[EpisodeRecord]) -> dict[str, object]:
-    """Compute v3 core metrics (Resolved, F2P, 3 split topology rates, cost, false-green)."""
+def summarize_episodes(
+    episodes: Sequence[EpisodeRecord],
+    *,
+    expected_task_ids: Sequence[str] | None = None,
+) -> dict[str, object]:
+    """Compute v3 core metrics with explicit fixed-tasklist denominator and grade coverage."""
+    by_id = {ep.instance_id: ep for ep in episodes}
+    episodes = list(by_id.values())  # The last attempt is the current result for each task.
     total = len(episodes)
-    if total == 0:
-        return {"episodes_total": 0}
+    fixed_total = len(expected_task_ids) if expected_task_ids is not None else total
+    if total == 0 and fixed_total == 0:
+        return {
+            "episodes_total": 0,
+            "total_tasks": 0,
+            "graded_count": 0,
+            "valid_grade_coverage": 0.0,
+            "resolved_count": 0,
+            "resolved_rate_over_total": 0.0,
+            "resolved_rate_over_graded": 0.0,
+            "resolved_rate": 0.0,
+            "mean_f2p_rate": 0.0,
+            "mean_f2p_rate_over_total": 0.0,
+            "ungraded_tasks": [],
+        }
 
     graded = [ep for ep in episodes if ep.grade and ep.grade.status in ("GRADED", "EMPTY_PATCH")]
+    ungraded_tasks: list[dict[str, str]] = []
+    if expected_task_ids is not None:
+        for iid in expected_task_ids:
+            ep = by_id.get(iid)
+            if ep is None:
+                ungraded_tasks.append({"instance_id": iid, "reason": "missing_episode"})
+            elif ep.grade is None:
+                ungraded_tasks.append({"instance_id": iid, "reason": ep.ended_by.value})
+            elif ep.grade.status not in ("GRADED", "EMPTY_PATCH"):
+                ungraded_tasks.append(
+                    {
+                        "instance_id": iid,
+                        "reason": ep.grade.error_detail or ep.grade.status,
+                    }
+                )
+    else:
+        for ep in episodes:
+            if ep.grade is None:
+                ungraded_tasks.append({"instance_id": ep.instance_id, "reason": ep.ended_by.value})
+            elif ep.grade.status not in ("GRADED", "EMPTY_PATCH"):
+                ungraded_tasks.append(
+                    {
+                        "instance_id": ep.instance_id,
+                        "reason": ep.grade.error_detail or ep.grade.status,
+                    }
+                )
+
     delivery_faults = sum(
         1
         for ep in episodes
@@ -130,14 +176,27 @@ def summarize_episodes(episodes: Sequence[EpisodeRecord]) -> dict[str, object]:
         for diff, stats in sorted(by_difficulty.items())
     }
 
+    denom_total = fixed_total if fixed_total > 0 else 1
+    resolved_over_graded = resolved_count / len(graded) if graded else 0.0
+    resolved_over_total = resolved_count / fixed_total if fixed_total else 0.0
+    mean_f2p_graded = sum(f2p_rates) / len(f2p_rates) if f2p_rates else 0.0
+    mean_f2p_total = sum(f2p_rates) / fixed_total if fixed_total else 0.0
+    valid_coverage = len(graded) / fixed_total if fixed_total else 0.0
+
     return {
         "episodes_total": total,
+        "total_tasks": fixed_total,
         "graded_count": len(graded),
+        "valid_grade_coverage": valid_coverage,
         "delivery_fault_count": delivery_faults,
         "infra_error_count": infra_errors,
+        "ungraded_tasks": ungraded_tasks,
         "resolved_count": resolved_count,
-        "resolved_rate": resolved_count / len(graded) if graded else 0.0,
-        "mean_f2p_rate": sum(f2p_rates) / len(f2p_rates) if f2p_rates else 0.0,
+        "resolved_rate_over_total": resolved_over_total,
+        "resolved_rate_over_graded": resolved_over_graded,
+        "resolved_rate": resolved_over_graded,
+        "mean_f2p_rate": mean_f2p_graded,
+        "mean_f2p_rate_over_total": mean_f2p_total,
         "no_regression_tests_rate": no_reg_count / len(graded) if graded else 0.0,
         "public_green_count": len(public_green_episodes),
         "public_pass_official_fail_count": false_green_count,
@@ -145,20 +204,25 @@ def summarize_episodes(episodes: Sequence[EpisodeRecord]) -> dict[str, object]:
             false_green_count / len(public_green_episodes) if public_green_episodes else 0.0
         ),
         "yaml_parseable_turn_rate": yaml_parsed_turns / turn_count if turn_count else 0.0,
-        "yaml_parseable_episode_rate": yaml_parsed_eps / total,
+        "yaml_parseable_episode_rate": yaml_parsed_eps / total if total else 0.0,
         "dag_executable_turn_rate": dag_valid_turns / turn_count if turn_count else 0.0,
-        "dag_executable_episode_rate": dag_valid_eps / total,
+        "dag_executable_episode_rate": dag_valid_eps / total if total else 0.0,
         "node_cap_compliant_turn_rate": (cap_turn_ok / cap_turn_total if cap_turn_total else None),
         "node_cap_compliant_episode_rate": cap_ep_ok / cap_ep_total if cap_ep_total else None,
         "mean_nodes_per_valid_turn": (
             sum(t.num_nodes for t in valid_turns) / len(valid_turns) if valid_turns else 0.0
         ),
         "mean_s_complex": (sum(s_complex_vals) / len(s_complex_vals) if s_complex_vals else None),
-        "mean_prompt_tokens": sum(ep.prompt_tokens for ep in episodes) / total,
-        "mean_completion_tokens": sum(ep.completion_tokens for ep in episodes) / total,
-        "mean_total_tokens": sum(ep.prompt_tokens + ep.completion_tokens for ep in episodes)
-        / total,
-        "mean_elapsed_s": sum(ep.elapsed_s for ep in episodes) / total,
+        "mean_prompt_tokens": sum(ep.prompt_tokens for ep in episodes) / total if total else 0.0,
+        "mean_completion_tokens": (
+            sum(ep.completion_tokens for ep in episodes) / total if total else 0.0
+        ),
+        "mean_total_tokens": (
+            sum(ep.prompt_tokens + ep.completion_tokens for ep in episodes) / total
+            if total
+            else 0.0
+        ),
+        "mean_elapsed_s": sum(ep.elapsed_s for ep in episodes) / denom_total if total else 0.0,
         "by_difficulty": stratified,
     }
 
@@ -182,6 +246,8 @@ def _cmd_run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         parser.error("Budgets and timeouts must be positive.")
 
     group = ExperimentGroup(args.group)
+    verify_docker_image_available(args.image)
+
     if args.work_root:
         args.work_root.mkdir(parents=True, exist_ok=True)
     root = Path(tempfile.mkdtemp(prefix="copatch-run-", dir=args.work_root)).resolve()
@@ -192,7 +258,7 @@ def _cmd_run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         args.repo,
         args.base_commit,
         image_tag=args.image,
-        use_docker=args.docker,
+        use_docker=True,
     )
     sub = _load_sub_backend(args)
     main_model: Model | None = None
@@ -393,8 +459,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     run_p.add_argument("--device", choices=["auto", "cpu", "mps", "cuda"], default="auto")
     run_p.add_argument("--work-root", type=Path, help="Parent directory for run folder.")
-    run_p.add_argument("--image", help="Docker image tag when using --docker.")
-    run_p.add_argument("--docker", action="store_true", help="Execute commands inside Docker.")
+    run_p.add_argument(
+        "--image",
+        required=True,
+        help="Required Docker image tag; candidate commands always execute inside Docker.",
+    )
     run_p.add_argument("--regression-cmd", help="Override default pytest regression command.")
     run_p.add_argument("--difficulty", choices=[d.value for d in Difficulty], default="medium")
     run_p.add_argument("--max-turns", type=int, choices=[1, 2, 3], default=3)

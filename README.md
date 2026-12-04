@@ -27,12 +27,13 @@ uv run copatch --help
 常用子命令：
 
 ```bash
-# 运行单题（示例：B0 强手写规则 + 本地 vLLM 托管的 Qwen3-8B-AWQ）
-uv run copatch run --repo /path/to/repo --base-commit <sha> --issue-file issue.txt --group b0 --sub vllm
+# 运行单题（示例：B0 强手写规则 + 本地 vLLM 托管的 Qwen3-8B-AWQ；--image 必填且强制 Docker 隔离）
+uv run copatch run --repo /path/to/repo --base-commit <sha> --image <docker-image> \
+  --issue-file issue.txt --group b0 --sub vllm
 
 # 波次 3 评测 B2（关闭 b3_sft_lora）或 B3（开启 b3_sft_lora）
-uv run copatch run --repo /path/to/repo --base-commit <sha> --issue-file issue.txt \
-  --group b3 --main-model /path/to/Qwen3-1.7B --adapter /path/to/b3_sft_lora --sub vllm
+uv run copatch run --repo /path/to/repo --base-commit <sha> --image <docker-image> \
+  --issue-file issue.txt --group b3 --main-model /path/to/Qwen3-1.7B --adapter /path/to/b3_sft_lora --sub vllm
 
 # 对 SFT JSONL 样本执行 5 道质检筛子并导出 10% 抽查清单
 uv run copatch filter-sft --input raw_sft.jsonl --output clean_sft.jsonl --audit-output audit.jsonl
@@ -59,6 +60,8 @@ uv run python scripts/generate_sft_synthetic.py --backend deepseek
 ```
 
 ### 2. 云端 RTX 4090（32GB vGPU）五波次运行入口
+
+vLLM 工人在请求生成前调用同一服务的 `/tokenize`，按实际聊天模板预留输入与输出额度。如果使用反向代理，请同时转发 `/tokenize` 和 `/v1/chat/completions`。可选的外部 API 若没有分词接口，按输入字节预留，最终成本仍以服务端返回的用量为准。
 
 ```bash
 # 上机第一时间核验实机显存、sm_75+、Docker、磁盘，并打印各波次 vLLM 启动命令

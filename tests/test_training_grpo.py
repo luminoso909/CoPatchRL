@@ -423,6 +423,7 @@ def test_untruncated_sampling_and_rejects_qwen_default_top_k_top_p() -> None:
         {"top_p": 0.95},
         {"enable_thinking": True},
         {"do_sample": False},
+        {"old_logprob_source": "aligned_full_sequence_post_sample"},
     ):
         with pytest.raises(ValueError, match="untruncated sampled logprobs"):
             grpo_adapter.main_logprobs(

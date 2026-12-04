@@ -22,7 +22,7 @@ from copatch_rl.contracts import (
     TesterStatus,
     TopologyErrorType,
 )
-from copatch_rl.execution.project import RepoWorkspace
+from copatch_rl.execution.project import RepoWorkspace, run_local_command
 from copatch_rl.models.project import CompatibleAPI, DeepSeek, Reply, VLLMClient
 from copatch_rl.training.config import HarnessSettings
 from copatch_rl.training.reward import reward_episode
@@ -82,6 +82,9 @@ class RoleScriptedModel:
         self.queues = {role: iter(items) for role, items in scripts.items()}
         self.seen_prompts: dict[str, list[str]] = defaultdict(list)
 
+    def count_tokens(self, system: str, user: str) -> int:
+        return 10
+
     def reply(self, system: str, user: str, max_tokens: int) -> Reply:
         parsed = json.loads(user)
         role = str(parsed.get("role", "main"))
@@ -98,7 +101,13 @@ def test_b0_strong_rule_runs_turn1_regression_fail_then_turn2_parallel_early_sto
     tmp_path: Path,
 ) -> None:
     origin, task = _make_repo_and_task(tmp_path)
-    ws = RepoWorkspace(tmp_path / "run", origin, task.base_commit)
+    ws = RepoWorkspace(
+        tmp_path / "run",
+        origin,
+        task.base_commit,
+        use_docker=False,
+        command_runner=run_local_command,
+    )
 
     repro = "from calc import add\nassert add(2, 3) == 5\n"
     sub = RoleScriptedModel(
@@ -183,7 +192,13 @@ def test_dynamic_main_invalid_yaml_preserves_prior_workspace_edits_and_skips_wor
     tmp_path: Path,
 ) -> None:
     origin, task = _make_repo_and_task(tmp_path)
-    ws = RepoWorkspace(tmp_path / "run", origin, task.base_commit)
+    ws = RepoWorkspace(
+        tmp_path / "run",
+        origin,
+        task.base_commit,
+        use_docker=False,
+        command_runner=run_local_command,
+    )
 
     t1_dag = """diagnosis: Turn 1 locate and edit.
 ```yaml
@@ -295,11 +310,20 @@ def test_b1_full_serial_and_memory_not_invoked_vs_empty_report(tmp_path: Path) -
     assert memory.resolve_prev_ref(Role.REVIEWER) == {"status": "not_invoked", "report": ""}
 
     origin, task = _make_repo_and_task(tmp_path)
-    ws = RepoWorkspace(tmp_path / "run-b1", origin, task.base_commit)
+    ws = RepoWorkspace(
+        tmp_path / "run-b1",
+        origin,
+        task.base_commit,
+        use_docker=False,
+        command_runner=run_local_command,
+    )
     order: list[str] = []
 
     class TrackingSub:
         name = "track-8b"
+
+        def count_tokens(self, system: str, user: str) -> int:
+            return 10
 
         def reply(self, system: str, user: str, max_tokens: int) -> Reply:
             role = json.loads(user)["role"]
@@ -340,7 +364,13 @@ def test_unified_token_budget_seals_candidate_and_tracks_prompt_plus_completion(
     tmp_path: Path,
 ) -> None:
     origin, task = _make_repo_and_task(tmp_path)
-    ws = RepoWorkspace(tmp_path / "run-budget", origin, task.base_commit)
+    ws = RepoWorkspace(
+        tmp_path / "run-budget",
+        origin,
+        task.base_commit,
+        use_docker=False,
+        command_runner=run_local_command,
+    )
     sub = RoleScriptedModel(
         {
             "searcher": [{"tool": "finish", "report": "found"}],
@@ -393,6 +423,21 @@ def test_vllm_deepseek_and_compatible_api_clients(monkeypatch: pytest.MonkeyPatc
     vllm_payload = json.loads(http_conn.return_value.request.call_args.kwargs["body"])
     assert vllm_payload["temperature"] == 0
     assert vllm_payload["chat_template_kwargs"] == {"enable_thinking": False}
+
+    # Reserve the exact chat-formatted worker input, including the generation prompt.
+    http_conn.return_value.getresponse.return_value.read.return_value = b'{"count":545}'
+    assert vllm.count_tokens("sys", "usr") == 545
+    req = http_conn.return_value.request.call_args
+    assert req.args == ("POST", "/tokenize")
+    assert json.loads(req.kwargs["body"]) == {
+        "model": vllm_payload["model"],
+        "messages": vllm_payload["messages"],
+        "chat_template_kwargs": vllm_payload["chat_template_kwargs"],
+        "add_generation_prompt": True,
+    }
+    http_conn.return_value.getresponse.return_value.read.return_value = b"{}"
+    with pytest.raises(RuntimeError, match="invalid prompt token count"):
+        vllm.count_tokens("sys", "usr")
 
     # Remote non-loopback HTTP must be rejected
     with pytest.raises(ValueError, match="HTTPS"):
@@ -478,7 +523,13 @@ runpy.run_module("copatch_rl", run_name="__main__")
 
     # Summarize a scored episode
     origin, task = _make_repo_and_task(tmp_path / "sum_repo")
-    ws = RepoWorkspace(tmp_path / "sum_run", origin, task.base_commit)
+    ws = RepoWorkspace(
+        tmp_path / "sum_run",
+        origin,
+        task.base_commit,
+        use_docker=False,
+        command_runner=run_local_command,
+    )
     sub = RoleScriptedModel(
         {
             "searcher": [{"tool": "finish", "report": "ok"}],

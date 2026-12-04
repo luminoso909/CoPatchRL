@@ -66,6 +66,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--pull-if-missing", action="store_true")
     parser.add_argument("--grade-timeout", type=int, default=300)
+    parser.add_argument(
+        "--keep-workspaces",
+        action="store_true",
+        help="Keep settled repo/base_repo trees on disk instead of reclaiming after receipt.",
+    )
     args = parser.parse_args(argv)
 
     tasks = load_tasks_jsonl(args.tasks)
@@ -112,19 +117,23 @@ def main(argv: list[str] | None = None) -> int:
         policy_version=args.policy_version,
         seed=args.seed,
     )
-    report = run_batch_evaluation(
-        tasks,
-        config=run_cfg,
-        workspace_factory=ws_factory,
-        sub_model=sub_model,
-        main_model=main_model,
-        grade=grader,
-        output_dir=args.output_dir,
-        harness=settings.harness,
-        resume=not args.no_resume,
-        seal_results=args.seal,
-        extract_sft_path=args.extract_sft,
-    )
+    try:
+        report = run_batch_evaluation(
+            tasks,
+            config=run_cfg,
+            workspace_factory=ws_factory,
+            sub_model=sub_model,
+            main_model=main_model,
+            grade=grader,
+            output_dir=args.output_dir,
+            harness=settings.harness,
+            resume=not args.no_resume,
+            seal_results=args.seal,
+            extract_sft_path=args.extract_sft,
+            reclaim_workspaces=not args.keep_workspaces,
+        )
+    except ValueError as exc:
+        raise SystemExit(f"Error: {exc}") from None
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0
 

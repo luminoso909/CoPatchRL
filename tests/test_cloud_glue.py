@@ -27,7 +27,7 @@ from copatch_rl.execution.grader import (
     make_container_grader,
     parse_eval_log,
 )
-from copatch_rl.execution.project import CheckResult, RepoWorkspace
+from copatch_rl.execution.project import CheckResult, RepoWorkspace, run_local_command
 from copatch_rl.models.project import LocalQwen, Reply
 from copatch_rl.pipelines import (
     load_sft_samples_jsonl,
@@ -35,6 +35,7 @@ from copatch_rl.pipelines import (
     run_grpo_pipeline,
     run_sft_pipeline,
     run_stage2_preflight,
+    task_list_sha256,
 )
 from copatch_rl.training.config import (
     GRPOSettings,
@@ -282,13 +283,14 @@ def test_grader_parsers_and_fault_isolation() -> None:
     django_out = (
         f"{START_TEST_OUTPUT}\n"
         "test_count (agg.tests.AggCase) ... ok\n"
-        "test_doc (agg.tests.AggCase)\n"
-        "A docstring line ... FAIL\n"
+        "test_doc (agg.tests.AggCase) ... FAIL\n"
+        "test_skip (agg.tests.AggCase) ... skipped 'not applicable'\n"
         f"{END_TEST_OUTPUT}\n"
     )
     parsed_dj = parse_eval_log(django_out, log_parser="parse_log_django")
     assert parsed_dj["test_count (agg.tests.AggCase)"] == "PASSED"
     assert parsed_dj["test_doc (agg.tests.AggCase)"] == "FAILED"
+    assert parsed_dj["test_skip (agg.tests.AggCase)"] == "SKIPPED"
 
     sympy_out = f"{START_TEST_OUTPUT}\ntest_Function ok\ntest_Integer F\n{END_TEST_OUTPUT}\n"
     parsed_sy = parse_eval_log(sympy_out, log_parser="parse_log_sympy")
@@ -368,15 +370,21 @@ def test_grader_parsers_and_fault_isolation() -> None:
     )
     assert res_crash.status == "INFRA_ERROR"
 
-    # SyntaxError inside test run (after START_TEST_OUTPUT) -> GRADED 0/2, not INFRA_ERROR.
-    res_syntax = grade_patch_in_container(
-        task,
-        valid_patch,
-        runner=lambda img, edir, t: CheckResult(
-            2, f"{START_TEST_OUTPUT}\nSyntaxError: invalid syntax\n{END_TEST_OUTPUT}\n"
-        ),
-    )
-    assert res_syntax.status == "GRADED" and res_syntax.f2p_passed == 0
+    # A module-level collection error is not evidence that either expected test ran.
+    for rc, lines in (
+        (2, "ERROR tests/test_a.py"),
+        (1, "FAILED tests/test_unrelated.py::test_other"),
+        (2, "PASSED tests/test_a.py::test_fix\nERROR tests/test_b.py"),
+    ):
+        log = f"{START_TEST_OUTPUT}\n{lines}\n{END_TEST_OUTPUT}\n"
+        missing = grade_patch_in_container(
+            task, valid_patch, runner=lambda *_, rc=rc, log=log: CheckResult(rc, log)
+        )
+        assert missing.status == "INFRA_ERROR" and missing.f2p_passed is None
+
+    failed = f"{START_TEST_OUTPUT}\nFAILED tests/test_a.py::test_fix\n{END_TEST_OUTPUT}\n"
+    zero = grade_patch_in_container(task, valid_patch, runner=lambda *_: CheckResult(1, failed))
+    assert zero.status == "GRADED" and zero.f2p_passed == 0
 
     # make_container_grader returns INFRA_ERROR for unknown task ID.
     grader_cb = make_container_grader({task.instance_id: task}, {})
@@ -419,7 +427,13 @@ def test_cloud_preflight_gpu_validation_and_vllm_commands() -> None:
 
 def _local_ws_factory(ws_root: Path, src_repo: Path):
     def _factory(task: TaskSpec, ep_id: str) -> RepoWorkspace:
-        return RepoWorkspace(ws_root / ep_id, src_repo, task.base_commit)
+        return RepoWorkspace(
+            ws_root / ep_id,
+            src_repo,
+            task.base_commit,
+            use_docker=False,
+            command_runner=run_local_command,
+        )
 
     return _factory
 
@@ -505,8 +519,17 @@ def test_stage2_preflight_all_three_items_end_to_end(tmp_path: Path) -> None:
     base_sha, ref_patch = _make_git_repo_with_future_leak(src_repo)
     model_dir = _save_tiny_qwen3_checkpoint(tmp_path / "tiny_qwen3")
 
+    difficulties = (
+        Difficulty.EASY,
+        Difficulty.EASY,
+        Difficulty.MEDIUM,
+        Difficulty.MEDIUM,
+        Difficulty.HARD,
+        Difficulty.HARD,
+    )
     smoke_tasks = [
-        _make_task(f"smoke__{i}", base_sha, ref_patch, split="train") for i in range(1, 7)
+        _make_task(f"smoke__{i}", base_sha, ref_patch, split="train", difficulty=diff)
+        for i, diff in enumerate(difficulties, 1)
     ]
     ws_factory = _local_ws_factory(tmp_path / "ws_s2", src_repo)
 
@@ -655,6 +678,10 @@ def test_wave2_sft_and_wave4_grpo_with_dev_eval_and_crash_resume(tmp_path: Path)
         resolved_count=0,
         mean_f2p=0.0,
         mean_total_tokens=99999.0,
+        experiment_group=ExperimentGroup.B3.value,
+        task_ids_sha256=task_list_sha256(dev_tasks),
+        total_tasks=len(dev_tasks),
+        graded_count=len(dev_tasks),
     )
     grpo_out = tmp_path / "wave4_grpo"
 

@@ -1,13 +1,19 @@
-"""Official SWE-Gym and SWE-bench Verified container grader adapter."""
+"""Official SWE-Gym and SWE-bench Verified container grader adapter.
+
+Aligned with pinned upstream evaluation rules:
+- SWE-Gym/SWE-Bench-Package@16dd480cce9b27bf111a362d280881c6def5d2a7
+- SWE-bench/SWE-bench@02e7a74ffd0b707aab73d203fe87bdc7c76afc8e
+"""
 
 from __future__ import annotations
 
 import json
 import re
+import shlex
 import subprocess
 import tempfile
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -17,6 +23,35 @@ from copatch_rl.execution.project import CheckResult, _run_process
 START_TEST_OUTPUT = ">>>>> Start Test Output"
 END_TEST_OUTPUT = ">>>>> End Test Output"
 STAGE_ERROR_PREFIX = "COPATCH_STAGE_ERROR="
+TEST_EXIT_CODE_PREFIX = "COPATCH_TEST_EXIT_CODE="
+
+UPSTREAM_SWE_GYM_REV = "16dd480cce9b27bf111a362d280881c6def5d2a7"
+UPSTREAM_SWE_BENCH_REV = "02e7a74ffd0b707aab73d203fe87bdc7c76afc8e"
+
+_TEST_STATUS_VALUES: tuple[str, ...] = (
+    "PASSED",
+    "FAILED",
+    "ERROR",
+    "SKIPPED",
+    "XFAIL",
+    "XPASS",
+)
+_SKIP_SUMMARY_COUNT = re.compile(r"^\[\d+\]$")
+_ANSI_ESCAPES = "".join(chr(code) for code in range(1, 32))
+_ANSI_TRANSLATOR = str.maketrans("", "", _ANSI_ESCAPES)
+_NON_TEST_EXTS: tuple[str, ...] = (
+    ".json",
+    ".png",
+    ".csv",
+    ".txt",
+    ".md",
+    ".jpg",
+    ".jpeg",
+    ".pkl",
+    ".yml",
+    ".yaml",
+    ".toml",
+)
 
 
 @dataclass(frozen=True)
@@ -32,6 +67,7 @@ class GraderExtra:
 
 
 ContainerGraderRunner = Callable[[str, Path, int], CheckResult]
+LogParserFn = Callable[[str], dict[str, str]]
 
 
 def load_grader_extras(path: Path) -> dict[str, GraderExtra]:
@@ -54,136 +90,368 @@ def load_grader_extras(path: Path) -> dict[str, GraderExtra]:
     return extras
 
 
-def _extract_test_section(output: str) -> str:
+def _is_skip_summary(status: str, name: str) -> bool:
+    return status == "SKIPPED" and bool(_SKIP_SUMMARY_COUNT.match(name))
+
+
+def _extract_test_section(output: str) -> tuple[str, bool]:
+    """Extract content strictly bounded by START_TEST_OUTPUT and END_TEST_OUTPUT."""
     start_idx = output.find(START_TEST_OUTPUT)
-    if start_idx != -1:
-        after_start = output[start_idx + len(START_TEST_OUTPUT) :]
-        # Skip the rest of the marker line itself.
-        nl = after_start.find("\n")
-        after_start = after_start[nl + 1 :] if nl != -1 else after_start
-        end_idx = after_start.find(END_TEST_OUTPUT)
-        return after_start[:end_idx] if end_idx != -1 else after_start
-    return output
+    if start_idx == -1:
+        return "", False
+    after_start = output[start_idx + len(START_TEST_OUTPUT) :]
+    nl = after_start.find("\n")
+    after_start = after_start[nl + 1 :] if nl != -1 else after_start
+    end_idx = after_start.find(END_TEST_OUTPUT)
+    if end_idx == -1:
+        return "", False
+    return after_start[:end_idx], True
 
 
-def parse_pytest_log(output: str) -> dict[str, str]:
-    """Parse pytest -rA / verbose output into {node_id: status}."""
+def parse_log_pytest(log: str) -> dict[str, str]:
+    """Upstream SWE-bench / SWE-Gym pytest parser."""
     statuses: dict[str, str] = {}
-    summary_re = re.compile(r"^(PASSED|FAILED|ERROR|XFAIL|XPASS|SKIPPED)\s+(\S+)(?:\s+-.*)?$")
-    verbose_re = re.compile(r"^(\S+::\S+)\s+(PASSED|FAILED|ERROR|XFAIL|XPASS|SKIPPED)\b")
-    for raw_line in output.splitlines():
-        line = raw_line.strip()
-        if not line:
-            continue
-        match = summary_re.match(line)
-        if match is not None:
-            status, test_id = match.group(1), match.group(2)
-            statuses[test_id] = status
-            continue
-        match = verbose_re.match(line)
-        if match is not None:
-            test_id, status = match.group(1), match.group(2)
-            statuses[test_id] = status
+    for line in log.split("\n"):
+        if any(line.startswith(st) for st in _TEST_STATUS_VALUES):
+            if line.startswith("FAILED"):
+                line = line.replace(" - ", " ")
+            parts = line.split()
+            if len(parts) <= 1 or _is_skip_summary(parts[0], parts[1]):
+                continue
+            statuses[parts[1]] = parts[0]
     return statuses
 
 
-def parse_django_log(output: str) -> dict[str, str]:
-    """Parse Django unittest verbosity-2 output into {test_label: status}."""
+def parse_log_pytest_options(log: str) -> dict[str, str]:
+    """Upstream SWE-bench parser for pytest with [option] path normalization (requests, pylint)."""
+    option_pattern = re.compile(r"(.*?)\[(.*)\]")
     statuses: dict[str, str] = {}
-    outcome_pat = r"(ok|FAIL|ERROR|skipped|expected failure|unexpected success)"
-    single_line = re.compile(rf"^(\S+\s+\([^)]+\))\s+\.\.\.\s+{outcome_pat}\b")
-    pending_test: str | None = None
-    header_only = re.compile(r"^(\S+\s+\([^)]+\))\s*$")
-    tail_status = re.compile(rf".*\.\.\.\s+{outcome_pat}\b")
-    for raw_line in output.splitlines():
-        line = raw_line.strip()
-        if not line:
-            continue
-        match = single_line.match(line)
-        if match is not None:
-            statuses[match.group(1)] = _normalize_unittest_status(match.group(2))
-            pending_test = None
-            continue
-        h_match = header_only.match(line)
-        if h_match is not None:
-            pending_test = h_match.group(1)
-            continue
-        if pending_test is not None:
-            t_match = tail_status.match(line)
-            if t_match is not None:
-                statuses[pending_test] = _normalize_unittest_status(t_match.group(1))
-                pending_test = None
+    for line in log.split("\n"):
+        if any(line.startswith(st) for st in _TEST_STATUS_VALUES):
+            if line.startswith("FAILED"):
+                line = line.replace(" - ", " ")
+            parts = line.split()
+            if len(parts) <= 1 or _is_skip_summary(parts[0], parts[1]):
+                continue
+            match = option_pattern.search(parts[1])
+            if match is not None:
+                main_part, option = match.groups()
+                if option.startswith("/") and not option.startswith("//") and "*" not in option:
+                    option = "/" + option.split("/")[-1]
+                test_name = f"{main_part}[{option}]"
+            else:
+                test_name = parts[1]
+            statuses[test_name] = parts[0]
     return statuses
 
 
-def _normalize_unittest_status(raw: str) -> str:
-    lowered = raw.lower()
-    if lowered == "ok":
-        return "PASSED"
-    if lowered == "fail":
-        return "FAILED"
-    if lowered == "error":
-        return "ERROR"
-    if lowered == "skipped":
-        return "SKIPPED"
-    if lowered == "expected failure":
-        return "XFAIL"
-    return "FAILED"
-
-
-def parse_sympy_log(output: str) -> dict[str, str]:
-    """Parse SymPy bin/test output (`test_name ok|F|E|X|s`)."""
+def parse_log_pytest_v2(log: str) -> dict[str, str]:
+    """Upstream SWE-bench pytest v2 parser (astropy, scikit-learn, sphinx)."""
     statuses: dict[str, str] = {}
-    sympy_re = re.compile(r"^(test_\S+)\s+(ok|F|E|X|s|f)\b")
-    for raw_line in output.splitlines():
-        line = raw_line.strip()
-        match = sympy_re.match(line)
-        if match is None:
-            continue
-        name, code = match.group(1), match.group(2)
-        if code == "ok":
-            statuses[name] = "PASSED"
-        elif code in ("F", "f"):
-            statuses[name] = "FAILED"
-        elif code == "E":
-            statuses[name] = "ERROR"
-        elif code == "X":
-            statuses[name] = "XFAIL"
-        elif code == "s":
-            statuses[name] = "SKIPPED"
+    for line in log.split("\n"):
+        line = re.sub(r"\[(\d+)m", "", line).translate(_ANSI_TRANSLATOR)
+        if any(line.startswith(st) for st in _TEST_STATUS_VALUES):
+            if line.startswith("FAILED"):
+                line = line.split(" - ", 1)[0]
+            parts = line.split()
+            if len(parts) >= 2 and not _is_skip_summary(parts[0], parts[1]):
+                statuses[" ".join(parts[1:])] = parts[0]
+        elif any(line.endswith(st) for st in _TEST_STATUS_VALUES):
+            parts = line.split()
+            if len(parts) >= 2:
+                statuses[" ".join(parts[:-1])] = parts[-1]
     return statuses
 
 
-def parse_eval_log(output: str, *, log_parser: str = "") -> dict[str, str]:
-    """Dispatch official container test log parsing by benchmark parser name."""
-    section = _extract_test_section(output)
-    if log_parser == "parse_log_django":
-        return parse_django_log(section)
-    if log_parser == "parse_log_sympy":
-        return parse_sympy_log(section)
-    return parse_pytest_log(section)
+def parse_log_matplotlib(log: str) -> dict[str, str]:
+    """Upstream SWE-bench matplotlib parser (normalizes MouseButton enum reprs)."""
+    statuses: dict[str, str] = {}
+    for line in log.split("\n"):
+        line = line.replace("MouseButton.LEFT", "1").replace("MouseButton.RIGHT", "3")
+        if any(line.startswith(st) for st in _TEST_STATUS_VALUES):
+            if line.startswith("FAILED"):
+                line = line.replace(" - ", " ")
+            parts = line.split()
+            if len(parts) <= 1 or _is_skip_summary(parts[0], parts[1]):
+                continue
+            statuses[parts[1]] = parts[0]
+    return statuses
 
 
-def _match_test_passed(test_id: str, statuses: Mapping[str, str]) -> bool:
-    if test_id in statuses:
-        return statuses[test_id] in ("PASSED", "XFAIL")
-    # Some pytest outputs strip or include trailing bracket arguments or leading "./".
-    normalized = test_id.removeprefix("./")
+def parse_log_pytest_pydantic(log: str) -> dict[str, str]:
+    """Upstream SWE-Gym pydantic parser (strips ANSI escapes and FAILED [...] progress tags)."""
+    statuses: dict[str, str] = {}
+    for line in log.split("\n"):
+        line = re.sub(r"\[(\d+)m", "", line).translate(_ANSI_TRANSLATOR)
+        line = re.sub(r"FAILED\s*\[.*?\]", "FAILED", line)
+        if any(line.startswith(st) for st in _TEST_STATUS_VALUES):
+            if line.startswith("FAILED"):
+                line = line.replace(" - ", " ")
+            parts = line.split()
+            if len(parts) >= 2 and not _is_skip_summary(parts[0], parts[1]):
+                statuses[parts[1]] = parts[0]
+        elif any(line.endswith(st) for st in _TEST_STATUS_VALUES):
+            parts = line.split()
+            if len(parts) >= 2:
+                statuses[parts[0]] = parts[-1]
+    return statuses
+
+
+def parse_log_seaborn(log: str) -> dict[str, str]:
+    """Upstream SWE-bench seaborn parser."""
+    statuses: dict[str, str] = {}
+    for line in log.split("\n"):
+        parts = line.split()
+        if len(parts) < 2:
+            continue
+        if line.startswith("FAILED"):
+            statuses[parts[1]] = "FAILED"
+        elif " PASSED " in line and parts[1] == "PASSED":
+            statuses[parts[0]] = "PASSED"
+        elif line.startswith("PASSED"):
+            statuses[parts[1]] = "PASSED"
+    return statuses
+
+
+def parse_log_django(log: str) -> dict[str, str]:
+    """Upstream SWE-bench Django unittest verbosity-2 parser."""
+    statuses: dict[str, str] = {}
+    prev_test: str | None = None
+    pass_suffixes = (" ... ok", " ... OK", " ...  OK")
+
+    for raw_line in log.split("\n"):
+        line = raw_line.strip()
+        if "--version is equivalent to version" in line:
+            statuses["--version is equivalent to version"] = "PASSED"
+        if " ... " in line:
+            prev_test = line.split(" ... ")[0]
+        for suffix in pass_suffixes:
+            if line.endswith(suffix):
+                if line.startswith("Applying sites.0002_alter_domain_unique...test_no_migrations"):
+                    line = line.split("...", 1)[-1].strip()
+                statuses[line.rsplit(suffix, 1)[0]] = "PASSED"
+                break
+        if " ... skipped" in line:
+            statuses[line.split(" ... skipped")[0]] = "SKIPPED"
+        if line.endswith(" ... FAIL"):
+            statuses[line.split(" ... FAIL")[0]] = "FAILED"
+        if line.startswith("FAIL:") and len(line.split()) >= 2:
+            statuses[line.split()[1].strip()] = "FAILED"
+        if line.endswith(" ... ERROR"):
+            statuses[line.split(" ... ERROR")[0]] = "ERROR"
+        if line.startswith("ERROR:") and len(line.split()) >= 2:
+            statuses[line.split()[1].strip()] = "ERROR"
+        if line.lstrip().startswith("ok") and prev_test is not None:
+            statuses[prev_test] = "PASSED"
+
+    multiline_patterns = (
+        r"^(.*?)\s\.\.\.\sTesting\ against\ Django\ installed\ in\ ((?s:.*?))\ silenced\)\.\nok$",
+        r"^(.*?)\s\.\.\.\sInternal\ Server\ Error:\ \/(.*)\/\nok$",
+        r"^(.*?)\s\.\.\.\sSystem check identified no issues \(0 silenced\)\nok$",
+    )
+    for pattern in multiline_patterns:
+        for match in re.finditer(pattern, log, re.MULTILINE):
+            statuses[match.group(1)] = "PASSED"
+    return statuses
+
+
+def parse_log_sympy(log: str) -> dict[str, str]:
+    """Upstream SWE-bench / SWE-Gym SymPy bin/test parser."""
+    statuses: dict[str, str] = {}
+    for match in re.findall(r"(_*) (.*)\.py:(.*) (_*)", log):
+        statuses[f"{match[1]}.py:{match[2]}"] = "FAILED"
+    for raw_line in log.split("\n"):
+        line = raw_line.strip()
+        if not line.startswith("test_"):
+            continue
+        if line.endswith("[FAIL]") or line.endswith("[OK]"):
+            line = line[: line.rfind("[")].strip()
+        if line.endswith(" E"):
+            statuses[line.split()[0]] = "ERROR"
+        elif line.endswith(" F"):
+            statuses[line.split()[0]] = "FAILED"
+        elif line.endswith(" ok"):
+            statuses[line.split()[0]] = "PASSED"
+    return statuses
+
+
+LOG_PARSER_REGISTRY: dict[str, LogParserFn] = {
+    "parse_log_pytest": parse_log_pytest,
+    "parse_log_pytest_options": parse_log_pytest_options,
+    "parse_log_pytest_v2": parse_log_pytest_v2,
+    "parse_log_pytest_pydantic": parse_log_pytest_pydantic,
+    "parse_log_matplotlib": parse_log_matplotlib,
+    "parse_log_django": parse_log_django,
+    "parse_log_sympy": parse_log_sympy,
+    "parse_log_seaborn": parse_log_seaborn,
+    # Official SWE-bench Verified repo aliases
+    "parse_log_xarray": parse_log_pytest,
+    "parse_log_flask": parse_log_pytest,
+    "parse_log_requests": parse_log_pytest_options,
+    "parse_log_pylint": parse_log_pytest_options,
+    "parse_log_astropy": parse_log_pytest_v2,
+    "parse_log_scikit": parse_log_pytest_v2,
+    "parse_log_sphinx": parse_log_pytest_v2,
+    # Official SWE-Gym repo aliases
+    "parse_log_mypy": parse_log_pytest,
+    "parse_log_moto": parse_log_pytest,
+    "parse_log_conan": parse_log_pytest,
+    "parse_log_dvc": parse_log_pytest,
+    "parse_log_hydra": parse_log_pytest,
+    "parse_log_pydantic": parse_log_pytest_pydantic,
+}
+
+MAP_REPO_TO_PARSER: dict[str, str] = {
+    "astropy/astropy": "parse_log_astropy",
+    "django/django": "parse_log_django",
+    "matplotlib/matplotlib": "parse_log_matplotlib",
+    "mwaskom/seaborn": "parse_log_seaborn",
+    "pallets/flask": "parse_log_flask",
+    "psf/requests": "parse_log_requests",
+    "pydata/xarray": "parse_log_xarray",
+    "pylint-dev/pylint": "parse_log_pylint",
+    "pytest-dev/pytest": "parse_log_pytest",
+    "scikit-learn/scikit-learn": "parse_log_scikit",
+    "sphinx-doc/sphinx": "parse_log_sphinx",
+    "sympy/sympy": "parse_log_sympy",
+    "getmoto/moto": "parse_log_moto",
+    "python/mypy": "parse_log_mypy",
+    "iterative/dvc": "parse_log_dvc",
+    "pydantic/pydantic": "parse_log_pydantic",
+    "conan-io/conan": "parse_log_conan",
+    "facebookresearch/hydra": "parse_log_hydra",
+}
+
+
+def resolve_log_parser(log_parser: str = "", *, repo: str = "") -> LogParserFn:
+    """Resolve upstream parser function by explicit name, then repo fallback."""
+    key = log_parser.strip()
+    if key:
+        if key not in LOG_PARSER_REGISTRY:
+            raise ValueError(f"Unsupported upstream log parser: {key!r}")
+        return LOG_PARSER_REGISTRY[key]
+    repo_key = repo.strip().lower()
+    if repo_key in MAP_REPO_TO_PARSER:
+        return LOG_PARSER_REGISTRY[MAP_REPO_TO_PARSER[repo_key]]
+    return parse_log_pytest
+
+
+def parse_eval_log(output: str, *, log_parser: str = "", repo: str = "") -> dict[str, str]:
+    """Parse test statuses from the bounded test section (falling back to full output)."""
+    parser_fn = resolve_log_parser(log_parser, repo=repo)
+    section, has_markers = _extract_test_section(output)
+    if has_markers:
+        parsed = parser_fn(section)
+        return parsed if parsed else parser_fn(output)
+    return parser_fn(output)
+
+
+def _resolve_case(case: str, statuses: Mapping[str, str]) -> str | None:
+    """Upstream SWE-bench case lookup with truncated-parameter prefix fallback."""
+    if case in statuses:
+        return case
+    normalized = case.removeprefix("./")
     if normalized in statuses:
-        return statuses[normalized] in ("PASSED", "XFAIL")
-    return False
+        return normalized
+    if case.count("[") > case.count("]"):
+        matches = [key for key in statuses if key.startswith(case)]
+        passing = {"PASSED", "XFAIL"}
+        if matches and len({statuses[key] in passing for key in matches}) == 1:
+            return matches[0]
+    return None
 
 
-def _build_swe_gym_runner_script(base_commit: str, has_test_patch: bool) -> str:
+def _test_passed(case: str, statuses: Mapping[str, str]) -> bool:
+    key = _resolve_case(case, statuses)
+    return key is not None and statuses[key] in ("PASSED", "XFAIL")
+
+
+def _test_maintained(case: str, statuses: Mapping[str, str]) -> bool:
+    """Upstream P2P semantics: SKIPPED is not a regression (unlike F2P)."""
+    key = _resolve_case(case, statuses)
+    return key is not None and statuses[key] in ("PASSED", "XFAIL", "SKIPPED")
+
+
+def get_swe_gym_test_directives(test_patch: str) -> list[str]:
+    """Extract unique test file paths from a SWE-Gym test_patch (filtering non-test files)."""
+    seen: list[str] = []
+    for path in re.findall(r"diff --git a/.* b/(.*)", test_patch):
+        cleaned = path.strip()
+        if not cleaned or any(cleaned.endswith(ext) for ext in _NON_TEST_EXTS):
+            continue
+        if cleaned not in seen:
+            seen.append(cleaned)
+    return seen
+
+
+def _mypy_uses_n0(version: str) -> bool:
+    """Upstream SWE-Gym mypy uses -n0 for versions <= 1.6 and omits it for 1.7..1.11."""
+    cleaned = version.strip()
+    if not cleaned:
+        return True
+    try:
+        parts = tuple(int(part) for part in cleaned.split(".")[:2])
+    except ValueError:
+        return True
+    return parts < (1, 7)
+
+
+def build_swe_gym_test_command(
+    repo: str,
+    version: str,
+    test_patch: str,
+    *,
+    fallback_test_ids: Sequence[str] = (),
+) -> tuple[list[str], str]:
+    """Return (extra_env_shell_lines, shell_test_command) aligned with upstream SWE-Gym."""
+    repo_l = repo.strip().lower()
+    env_lines: list[str] = []
+
+    if repo_l == "python/mypy":
+        cases = re.findall(r"\[case ([^\]]+)\]", test_patch)
+        base = "pytest -n0 -rA -k" if _mypy_uses_n0(version) else "pytest -rA -k"
+        if cases:
+            expr = " or ".join(dict.fromkeys(cases))
+            return env_lines, f"{base} {shlex.quote(expr)}"
+        directives = get_swe_gym_test_directives(test_patch)
+        targets = directives or list(fallback_test_ids)
+        base_fallback = "pytest -n0 -rA" if _mypy_uses_n0(version) else "pytest -rA"
+        return env_lines, " ".join([base_fallback, *(shlex.quote(t) for t in targets)])
+
+    if repo_l == "getmoto/moto":
+        base_cmd = "pytest -n0 -rA"
+    elif repo_l == "conan-io/conan":
+        env_lines.append("export PYTHONPATH=${PYTHONPATH:-}:$(pwd)")
+        base_cmd = "pytest -n0 -rA"
+    elif repo_l == "pydantic/pydantic":
+        base_cmd = "pytest -rA --tb=short -vv -o console_output_style=classic --no-header"
+    elif repo_l == "facebookresearch/hydra":
+        base_cmd = "pytest -rA --tb=long"
+    else:
+        base_cmd = "pytest -rA"
+
+    directives = get_swe_gym_test_directives(test_patch)
+    targets = directives or list(fallback_test_ids)
+    if targets:
+        return env_lines, " ".join([base_cmd, *(shlex.quote(t) for t in targets)])
+    return env_lines, base_cmd
+
+
+def _build_swe_gym_runner_script(
+    *,
+    repo: str,
+    version: str,
+    base_commit: str,
+    test_patch: str,
+    fallback_test_ids: Sequence[str],
+) -> str:
     err_reset = "{ echo 'COPATCH_STAGE_ERROR=BASE_RESET_FAILED'; exit 12; }"
     err_cand = "{ echo 'COPATCH_STAGE_ERROR=CANDIDATE_APPLY_FAILED'; exit 10; }"
     err_test = "{ echo 'COPATCH_STAGE_ERROR=TEST_PATCH_APPLY_FAILED'; exit 11; }"
-    pytest_snippet = (
-        "import pathlib, subprocess, sys; "
-        "p = pathlib.Path('/eval/test_ids.txt'); "
-        "ids = [l.strip() for l in p.read_text(encoding='utf-8').splitlines() if l.strip()]; "
-        "sys.exit(subprocess.call(['pytest', '-rA', '--tb=short', '-o', 'addopts=', *ids]))"
+    extra_env, test_cmd = build_swe_gym_test_command(
+        repo, version, test_patch, fallback_test_ids=fallback_test_ids
     )
+
     lines = [
         "#!/bin/bash",
         "set -u",
@@ -192,20 +460,21 @@ def _build_swe_gym_runner_script(base_commit: str, has_test_patch: bool) -> str:
         "  conda activate testbed || true",
         "fi",
         "cd /testbed || { echo 'COPATCH_STAGE_ERROR=MISSING_TESTBED'; exit 12; }",
+        *extra_env,
         "git config --global --add safe.directory /testbed",
         f"git reset --hard {base_commit} || {err_reset}",
         "git clean -fdx >/dev/null 2>&1 || true",
         f"git apply --verbose /eval/candidate.patch || {err_cand}",
     ]
-    if has_test_patch:
+    if test_patch.strip():
         lines.append(f"git apply --verbose /eval/test.patch || {err_test}")
     lines.extend(
         [
-            f": '{START_TEST_OUTPUT}'",
             f"echo '{START_TEST_OUTPUT}'",
-            f'python -c "{pytest_snippet}"',
+            test_cmd,
             "TEST_RC=$?",
             f"echo '{END_TEST_OUTPUT}'",
+            f"echo '{TEST_EXIT_CODE_PREFIX}'\"$TEST_RC\"",
             "exit $TEST_RC",
         ]
     )
@@ -226,7 +495,9 @@ def _build_verified_wrapper_script(base_commit: str) -> str:
                 "git clean -fdx >/dev/null 2>&1 || true",
                 f"git apply --verbose /eval/candidate.patch || {err_cand}",
                 "bash /eval/official_eval.sh",
-                "exit $?",
+                "TEST_RC=$?",
+                f"echo '{TEST_EXIT_CODE_PREFIX}'\"$TEST_RC\"",
+                "exit $TEST_RC",
             ]
         )
         + "\n"
@@ -274,6 +545,25 @@ def run_grader_docker(
         _run_process(["docker", "rm", "--force", "--volumes", name], timeout=10)
 
 
+def _extract_stage_error(output: str) -> str | None:
+    for line in output.splitlines():
+        if STAGE_ERROR_PREFIX in line:
+            _, _, code = line.partition(STAGE_ERROR_PREFIX)
+            return code.strip()
+    return None
+
+
+def _extract_test_exit_code(output: str) -> int | None:
+    for line in reversed(output.splitlines()):
+        if TEST_EXIT_CODE_PREFIX in line:
+            _, _, raw = line.partition(TEST_EXIT_CODE_PREFIX)
+            try:
+                return int(raw.strip())
+            except ValueError:
+                return None
+    return None
+
+
 def grade_patch_in_container(
     task: TaskSpec,
     patch: PatchArtifact,
@@ -287,7 +577,8 @@ def grade_patch_in_container(
     Enforces v3 fault isolation:
     - Unverified patch or identity mismatch -> DELIVERY_FAULT (never model 0 score).
     - Verified empty patch -> EMPTY_PATCH (model 0 code score without starting Docker).
-    - Missing image/test specs, container timeout, or test_patch error -> INFRA_ERROR.
+    - Missing markers, empty status map, collection/usage error (e.g. rc=4/5), or
+      inconsistent exit status without failures -> INFRA_ERROR (never model 0 score).
     """
     if (
         not patch.apply_verified
@@ -335,6 +626,19 @@ def grade_patch_in_container(
     eval_script = extra.eval_script if extra is not None else ""
     test_patch = extra.test_patch if extra is not None else ""
     log_parser = extra.log_parser if extra is not None else ""
+    version = extra.version if extra is not None else ""
+
+    try:
+        resolve_log_parser(log_parser, repo=task.repo)
+    except ValueError as exc:
+        return GraderResult(
+            instance_id=task.instance_id,
+            base_commit=task.base_commit,
+            patch_sha256=patch.patch_sha256,
+            image_tag=task.image_tag,
+            status="INFRA_ERROR",
+            error_detail=str(exc),
+        )
 
     with tempfile.TemporaryDirectory(prefix="copatch-grade-") as staging:
         eval_dir = Path(staging)
@@ -346,9 +650,12 @@ def grade_patch_in_container(
             if test_patch.strip():
                 (eval_dir / "test.patch").write_text(test_patch, encoding="utf-8")
             all_ids = [*task.fail_to_pass, *task.pass_to_pass]
-            (eval_dir / "test_ids.txt").write_text("\n".join(all_ids) + "\n", encoding="utf-8")
             script = _build_swe_gym_runner_script(
-                task.base_commit, has_test_patch=bool(test_patch.strip())
+                repo=task.repo,
+                version=version,
+                base_commit=task.base_commit,
+                test_patch=test_patch,
+                fallback_test_ids=all_ids,
             )
         (eval_dir / "run_grade.sh").write_text(script, encoding="utf-8")
 
@@ -385,8 +692,8 @@ def grade_patch_in_container(
             error_detail=stage_err or f"container timed out after {timeout_s}s",
         )
 
-    statuses = parse_eval_log(result.output, log_parser=log_parser)
-    if not statuses and result.returncode != 0 and START_TEST_OUTPUT not in result.output:
+    section, has_markers = _extract_test_section(result.output)
+    if not has_markers:
         return GraderResult(
             instance_id=task.instance_id,
             base_commit=task.base_commit,
@@ -394,13 +701,56 @@ def grade_patch_in_container(
             image_tag=task.image_tag,
             status="INFRA_ERROR",
             error_detail=(
-                "container exited before test output started: " + result.output[:400].strip()
+                "incomplete container test log (missing START/END markers): "
+                + result.output[:300].strip()
             ),
         )
 
-    f2p_passed = sum(1 for tid in task.fail_to_pass if _match_test_passed(tid, statuses))
+    parser_fn = resolve_log_parser(log_parser, repo=task.repo)
+    statuses = parser_fn(section)
+
+    test_exit = _extract_test_exit_code(result.output)
+    effective_rc = result.returncode if test_exit is None else test_exit
+
+    if not statuses:
+        return GraderResult(
+            instance_id=task.instance_id,
+            base_commit=task.base_commit,
+            patch_sha256=patch.patch_sha256,
+            image_tag=task.image_tag,
+            status="INFRA_ERROR",
+            error_detail=(
+                f"no parsable test statuses produced (exit={effective_rc}): "
+                + section[:300].strip()
+            ),
+        )
+
+    has_failure_or_error = any(st in ("FAILED", "ERROR") for st in statuses.values())
+    if effective_rc not in (0, 1) or (effective_rc == 1 and not has_failure_or_error):
+        return GraderResult(
+            instance_id=task.instance_id,
+            base_commit=task.base_commit,
+            patch_sha256=patch.patch_sha256,
+            image_tag=task.image_tag,
+            status="INFRA_ERROR",
+            error_detail=f"test run did not complete normally (exit={effective_rc})",
+        )
+
+    expected_all = (*task.fail_to_pass, *task.pass_to_pass)
+    matched_expected = sum(1 for tid in expected_all if _resolve_case(tid, statuses) is not None)
+    if matched_expected == 0:
+        return GraderResult(
+            instance_id=task.instance_id,
+            base_commit=task.base_commit,
+            patch_sha256=patch.patch_sha256,
+            image_tag=task.image_tag,
+            status="INFRA_ERROR",
+            error_detail=f"no expected F2P/P2P test IDs matched (exit={effective_rc})",
+        )
+
+    f2p_passed = sum(1 for tid in task.fail_to_pass if _test_passed(tid, statuses))
     f2p_total = len(task.fail_to_pass)
-    p2p_passed = sum(1 for tid in task.pass_to_pass if _match_test_passed(tid, statuses))
+    p2p_passed = sum(1 for tid in task.pass_to_pass if _test_maintained(tid, statuses))
     p2p_total = len(task.pass_to_pass)
     no_reg = p2p_total == 0
     resolved = f2p_passed == f2p_total and (no_reg or p2p_passed == p2p_total)
@@ -418,14 +768,6 @@ def grade_patch_in_container(
         no_regression_tests=no_reg,
         resolved=resolved,
     )
-
-
-def _extract_stage_error(output: str) -> str | None:
-    for line in output.splitlines():
-        if STAGE_ERROR_PREFIX in line:
-            _, _, code = line.partition(STAGE_ERROR_PREFIX)
-            return code.strip()
-    return None
 
 
 def make_container_grader(

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import http.client
 import json
-import math
 import os
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -86,7 +85,8 @@ class LocalQwen:
         self.adapter_path = (
             Path(adapter_path).expanduser().resolve(strict=True) if adapter_path else None
         )
-        self.name = str(self.adapter_path or path)
+        self._base_name = str(path)
+        self._adapter_name = str(self.adapter_path) if self.adapter_path else None
         self._adapter_enabled = self.adapter_path is not None
 
         options = {"local_files_only": True, "trust_remote_code": False}
@@ -117,6 +117,8 @@ class LocalQwen:
         tokenizer: object,
         *,
         name: str,
+        base_name: str | None = None,
+        adapter_path: Path | None = None,
         adapter_enabled: bool = True,
         has_adapter: bool = True,
     ) -> LocalQwen:
@@ -129,11 +131,34 @@ class LocalQwen:
         if getattr(instance.tokenizer, "pad_token_id", None) is None:
             instance.tokenizer.pad_token = instance.tokenizer.eos_token
         instance.device = model.get_input_embeddings().weight.device  # type: ignore[attr-defined]
-        instance.base_path = Path(name)
-        instance.adapter_path = Path(name) if has_adapter else None
-        instance.name = name
+        effective_base = base_name or name
+        instance.base_path = Path(effective_base)
+        instance.adapter_path = (
+            Path(adapter_path)
+            if adapter_path is not None
+            else (Path(name) if has_adapter else None)
+        )
+        instance._base_name = effective_base
+        instance._adapter_name = (
+            str(instance.adapter_path) if (has_adapter and instance.adapter_path) else None
+        )
         instance._adapter_enabled = bool(adapter_enabled and has_adapter)
         return instance
+
+    @property
+    def name(self) -> str:
+        if self._adapter_enabled and self._adapter_name is not None:
+            return self._adapter_name
+        return self._base_name
+
+    def adapter_state(self) -> dict[str, object]:
+        """Return truthful identity metadata reflecting the currently active LoRA toggle."""
+        return {
+            "base_path": str(self.base_path),
+            "adapter_path": str(self.adapter_path) if self.adapter_path is not None else None,
+            "adapter_enabled": bool(self._adapter_enabled),
+            "active_model_id": self.name,
+        }
 
     def set_adapter_enabled(self, enabled: bool) -> None:
         """Hot-toggle unmerged b3_sft_lora for Wave 3 B2 (False) vs B3 (True) evaluation."""
@@ -145,6 +170,12 @@ class LocalQwen:
 
     def _format_prompt(self, system: str, user: str) -> str:
         return format_chat_prompt(self.tokenizer, system, user)
+
+    def count_tokens(self, system: str, user: str) -> int:
+        """Exact prompt token count using the loaded tokenizer and Qwen3 chat template."""
+        prompt_text = self._format_prompt(system, user)
+        encoded = self.tokenizer(prompt_text, add_special_tokens=False)
+        return len(encoded["input_ids"])
 
     def _stop_token_ids(self) -> set[int]:
         stop_ids = getattr(self.model.generation_config, "eos_token_id", None)
@@ -201,7 +232,7 @@ class LocalQwen:
             self.model.train(was_training)
         stops = self._stop_token_ids()
         replies = []
-        active_name = self.name if self._adapter_enabled else str(self.base_path)
+        active_name = self.name
         for input_count, tokens in zip(
             batch["attention_mask"].sum(dim=1).tolist(),
             sequences[:, prefix_width:].tolist(),
@@ -227,68 +258,34 @@ class LocalQwen:
 
         import torch
 
-        if max_tokens < 1 or not math.isfinite(temperature) or temperature <= 0:
-            raise ValueError("GRPO sampling requires positive max_tokens and finite temperature")
+        from copatch_rl.training.grpo_adapter import sample_main_turn
+
         prompt_text = self._format_prompt(system, user)
         encoded = self.tokenizer(prompt_text, add_special_tokens=False)
         input_ids = tuple(int(tok) for tok in encoded["input_ids"])
-        if not input_ids:
-            raise ValueError("Encoded Main prompt cannot be empty")
         if len(input_ids) + max_tokens > self.model.config.max_position_embeddings:
             raise ContextLimitError(
                 f"{len(input_ids)} input tokens plus {max_tokens} output tokens exceed "
                 f"the {self.model.config.max_position_embeddings}-token context window"
             )
-
-        stops = self._stop_token_ids()
-        sequence = torch.tensor([input_ids], dtype=torch.long, device=self.device)
-        generated: list[int] = []
-        old_logprobs: list[float] = []
-        rng = generator if isinstance(generator, torch.Generator) else None
         ctx = (
             self.model.disable_adapter()
-            if (self.adapter_path is not None and not self._adapter_enabled)
+            if self.adapter_path is not None and not self._adapter_enabled
             else contextlib.nullcontext()
         )
-
-        was_training = self.model.training
-        self.model.eval()
-        try:
-            with torch.inference_mode(), ctx:
-                for _ in range(max_tokens):
-                    logits = self.model(input_ids=sequence, use_cache=False).logits[0, -1].float()
-                    logprobs = torch.log_softmax(logits / temperature, dim=-1)
-                    probs = logprobs.exp()
-                    if rng is not None:
-                        probs = probs.to(rng.device)
-                    token = int(torch.multinomial(probs, 1, generator=rng).item())
-                    generated.append(token)
-                    old_logprobs.append(float(logprobs[token].item()))
-                    if token in stops:
-                        break
-                    sequence = torch.cat((sequence, sequence.new_tensor([[token]])), dim=1)
-        finally:
-            self.model.train(was_training)
-
-        text = self.tokenizer.decode(generated, skip_special_tokens=True)
-        generation = MainGeneration(
-            turn=turn,
-            input_ids=input_ids,
-            generated_ids=tuple(generated),
-            old_logprobs=tuple(old_logprobs),
-            loss_mask=(True,) * len(generated),
-            generation_params={
-                "do_sample": True,
-                "temperature": float(temperature),
-                "top_p": 1.0,
-                "top_k": 0,
-                "enable_thinking": False,
-                "grpo_eligible": True,
-                "logprob_convention": "behavior_temperature_full_vocab",
-            },
-        )
+        with ctx:
+            generation = sample_main_turn(
+                self.model,
+                input_ids,
+                turn=turn,
+                max_tokens=max_tokens,
+                temperature=temperature,
+                generator=generator if isinstance(generator, torch.Generator) else None,
+                stop_ids=self._stop_token_ids(),
+            )
+        text = self.tokenizer.decode(generation.generated_ids, skip_special_tokens=True)
         return SampledReply(
-            reply=Reply(text, self.name, len(input_ids), len(generated)),
+            reply=Reply(text, self.name, len(input_ids), len(generation.generated_ids)),
             generation=generation,
         )
 
@@ -329,7 +326,7 @@ class _ChatAPI:
         self._scheme = url.scheme
         self._key = key
         self._host = url.netloc
-        self._endpoint = url.path.rstrip("/") + "/chat/completions"
+        self._api_path = url.path.rstrip("/")
         self._timeout = timeout
 
     def _payload(self, system: str, user: str, max_tokens: int) -> dict:
@@ -346,10 +343,7 @@ class _ChatAPI:
             return http.client.HTTPConnection(self._host, timeout=self._timeout)
         return http.client.HTTPSConnection(self._host, timeout=self._timeout)
 
-    def reply(self, system: str, user: str, max_tokens: int) -> Reply:
-        if max_tokens < 1:
-            raise ValueError("max_tokens must be positive")
-        payload = self._payload(system, user, max_tokens)
+    def _post_json(self, path: str, payload: dict) -> dict:
         headers = {"Content-Type": "application/json"}
         if self._key:
             headers["Authorization"] = f"Bearer {self._key}"
@@ -357,7 +351,7 @@ class _ChatAPI:
         try:
             connection.request(
                 "POST",
-                self._endpoint,
+                path,
                 body=json.dumps(payload).encode("utf-8"),
                 headers=headers,
             )
@@ -372,8 +366,25 @@ class _ChatAPI:
                 raise RuntimeError(f"{self._host} returned HTTP {response.status}")
             body = response.read(8 * 1024 * 1024 + 1)
             if len(body) > 8 * 1024 * 1024:
-                raise ValueError("oversized completion")
+                raise ValueError("oversized response")
             result = json.loads(body)
+            if not isinstance(result, dict):
+                raise ValueError("expected a JSON object")
+            return result
+        except (OSError, http.client.HTTPException) as exc:
+            raise RuntimeError(f"Could not reach {self._host}") from exc
+        except ValueError:
+            raise RuntimeError(f"{self._host} returned an invalid JSON response") from None
+        finally:
+            connection.close()
+
+    def reply(self, system: str, user: str, max_tokens: int) -> Reply:
+        if max_tokens < 1:
+            raise ValueError("max_tokens must be positive")
+        result = self._post_json(
+            self._api_path + "/chat/completions", self._payload(system, user, max_tokens)
+        )
+        try:
             content = result["choices"][0]["message"]["content"]
             usage = result["usage"]
             if not isinstance(content, str) or not content.strip():
@@ -381,14 +392,10 @@ class _ChatAPI:
             return Reply(
                 content, result["model"], usage["prompt_tokens"], usage["completion_tokens"]
             )
-        except (OSError, http.client.HTTPException) as exc:
-            raise RuntimeError(f"Could not reach {self._host}") from exc
         except (KeyError, IndexError, TypeError, ValueError):
             raise RuntimeError(
                 f"{self._host} returned an invalid completion or usage record"
             ) from None
-        finally:
-            connection.close()
 
     def reply_many(self, prompts: list[tuple[str, str]], max_tokens: int) -> list[Reply]:
         if not prompts:
@@ -418,6 +425,21 @@ class VLLMClient(_ChatAPI):
             **super()._payload(system, user, max_tokens),
             "chat_template_kwargs": {"enable_thinking": False},
         }
+
+    def count_tokens(self, system: str, user: str) -> int:
+        """Use the serving worker's tokenizer and the same chat template as generation."""
+        payload = {
+            "model": self.name,
+            "messages": _messages(system, user),
+            "add_generation_prompt": True,
+            "chat_template_kwargs": {"enable_thinking": False},
+        }
+        count = self._post_json(self._api_path.removesuffix("/v1") + "/tokenize", payload).get(
+            "count"
+        )
+        if type(count) is not int or count < 1:
+            raise RuntimeError("vLLM /tokenize returned an invalid prompt token count")
+        return count
 
     @classmethod
     def from_env(cls) -> VLLMClient:

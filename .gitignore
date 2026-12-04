@@ -21,6 +21,7 @@ __pycache__/
 /datasets/prepared/
 /grader_assets/
 /workspaces/
+copatch-run-*/
 /artifacts/
 *.sqlite
 *.sqlite3

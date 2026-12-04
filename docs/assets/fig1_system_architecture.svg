@@ -1,0 +1,176 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1560" height="900" viewBox="0 0 1560 900">
+<defs>
+  <marker id="arr-intra" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse"><path d="M 0.5 1.2 L 9 5 L 0.5 8.8 z" fill="#1E293B"/></marker><marker id="arr-cross" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse"><path d="M 0.5 1.2 L 9 5 L 0.5 8.8 z" fill="#DC2626"/></marker><marker id="arr-self" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse"><path d="M 0.5 1.2 L 9 5 L 0.5 8.8 z" fill="#059669"/></marker><marker id="arr-view" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse"><path d="M 0.5 1.2 L 9 5 L 0.5 8.8 z" fill="#7C3AED"/></marker><marker id="arr-disk" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse"><path d="M 0.5 1.2 L 9 5 L 0.5 8.8 z" fill="#475569"/></marker><marker id="arr-train" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse"><path d="M 0.5 1.2 L 9 5 L 0.5 8.8 z" fill="#2563EB"/></marker>
+  <filter id="shadow" x="-4%" y="-4%" width="108%" height="112%">
+    <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0F172A" flood-opacity="0.06"/>
+  </filter>
+  <filter id="node-shadow" x="-15%" y="-15%" width="130%" height="130%">
+    <feDropShadow dx="0" dy="1.5" stdDeviation="2" flood-color="#0F172A" flood-opacity="0.16"/>
+  </filter>
+</defs>
+<rect width="1560" height="900" fill="#FFFFFF"/>
+  <text x="30.0" y="38.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="20" font-weight="700" fill="#0F172A" text-anchor="start">图 1 · CoPatch-RL v3 端到端系统总架构、双层 Harness 与串行 SFT → GRPO 训练闭环</text>
+  <text x="30.0" y="60.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">核心原则：Main (1.7B+LoRA) 绝对零工具仅输出 YAML DAG；5 个冻结 Qwen3-8B Sub-Agent 持 6 工具在 Docker 沙盒执行；真实源码留磁盘，报告/记忆/战报分路传递</text>
+  <rect x="28.0" y="82.0" width="358.0" height="378.0" rx="12" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.8" filter="url(#shadow)"/>
+  <rect x="44.0" y="96.0" width="178.0" height="24.0" rx="12.0" fill="#2563EB" stroke="#1D4ED8" stroke-width="1.1"/>
+  <text x="133.0" y="112.1" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.5" font-weight="600" fill="#FFFFFF" text-anchor="middle">唯一可训练权重 · 零工具</text>
+  <text x="44.0" y="144.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="16" font-weight="700" fill="#1E3A8A" text-anchor="start">Main Agent（顶层编排器）</text>
+  <text x="44.0" y="168.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="12" font-weight="400" fill="#1E40AF" text-anchor="start">• 基座：Qwen3-1.7B + LoRA (q/k/v/o, r=8, α=16)</text>
+  <text x="44.0" y="188.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="12" font-weight="400" fill="#1E40AF" text-anchor="start">• 温度：GRPO 采样 T=1.0 ｜ 评测与回放 T=0</text>
+  <text x="44.0" y="208.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="12" font-weight="400" fill="#1E40AF" text-anchor="start">• 已取消旧动作：delegate / apply / submit</text>
+  <rect x="44.0" y="234.0" width="326.0" height="94.0" rx="8" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.2"/>
+  <text x="56.0" y="254.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="12" font-weight="700" fill="#1E3A8A" text-anchor="start">每轮输入（严格禁止喂入难度标签！）</text>
+  <text x="56.0" y="274.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.5" font-weight="400" fill="#334155" text-anchor="start">• 精简 GitHub Issue 卡片 + 仓库摘要</text>
+  <text x="56.0" y="292.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.5" font-weight="400" fill="#334155" text-anchor="start">• 编排器历史 H_k（前几轮 YAML 与节点简报）</text>
+  <text x="56.0" y="310.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.5" font-weight="400" fill="#334155" text-anchor="start">• 上轮战报 View^(k-1)（报错类型/精简 Traceback）</text>
+  <rect x="44.0" y="340.0" width="326.0" height="106.0" rx="8" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.5"/>
+  <text x="56.0" y="360.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="12" font-weight="700" fill="#1E3A8A" text-anchor="start">每轮输出（仅此部分 Mask=1 算梯度与 KL！）</text>
+  <text x="56.0" y="380.0" font-family="SF Mono, Menlo, Consolas, monospace" font-size="9.8" font-weight="400" fill="#0F172A" text-anchor="start">diagnosis: &lt;50字内简短根因与调度判断&gt;</text>
+  <text x="56.0" y="396.5" font-family="SF Mono, Menlo, Consolas, monospace" font-size="9.8" font-weight="400" fill="#0F172A" text-anchor="start">```yaml   # 结构片段（末层独占 tester）</text>
+  <text x="56.0" y="413.0" font-family="SF Mono, Menlo, Consolas, monospace" font-size="9.8" font-weight="400" fill="#0F172A" text-anchor="start">steps: [{step:1, agents:[{agent:searcher, ref:[]}]}]</text>
+  <text x="56.0" y="429.5" font-family="SF Mono, Menlo, Consolas, monospace" font-size="9.8" font-weight="400" fill="#0F172A" text-anchor="start">```  (采样: T=1.0, top_p=1.0, top_k=0)</text>
+  <rect x="28.0" y="486.0" width="358.0" height="384.0" rx="12" fill="#F8FAFC" stroke="#64748B" stroke-width="1.6" filter="url(#shadow)"/>
+  <text x="44.0" y="514.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="15.5" font-weight="700" fill="#0F172A" text-anchor="start">三层 Memory 隔离与可复现账本</text>
+  <rect x="44.0" y="530.0" width="326.0" height="74.0" rx="8" fill="#FFFFFF" stroke="#475569" stroke-width="1.2"/>
+  <text x="56.0" y="550.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="12" font-weight="700" fill="#475569" text-anchor="start">① 共享磁盘仓库 (Workspace)</text>
+  <text x="56.0" y="569.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">固定 base_commit 真实源码树（几十万行留磁盘）</text>
+  <text x="56.0" y="586.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">同组 G=4 各自独立目录与 /tmp，零互相污染</text>
+  <rect x="44.0" y="614.0" width="326.0" height="74.0" rx="8" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.2"/>
+  <text x="56.0" y="634.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="12" font-weight="700" fill="#7C3AED" text-anchor="start">② 编排器历史 H_k &amp; 战报 View^(k-1)</text>
+  <text x="56.0" y="653.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">前几轮 DAG、各节点短结论、git diff --stat</text>
+  <text x="56.0" y="670.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">Tester 报错分级与精简 Traceback（桌面只读）</text>
+  <rect x="44.0" y="698.0" width="326.0" height="74.0" rx="8" fill="#ECFDF5" stroke="#059669" stroke-width="1.2"/>
+  <text x="56.0" y="718.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="12" font-weight="700" fill="#059669" text-anchor="start">③ 角色私有跨轮摘要 Mem_i^(&lt;k)</text>
+  <text x="56.0" y="737.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">S/P/C/R/T 各自保留前几轮核心结论摘要</text>
+  <text x="56.0" y="754.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">同角色下轮出场自动注入，不堆叠原始工具日志</text>
+  <rect x="44.0" y="782.0" width="326.0" height="74.0" rx="8" fill="#F0F9FF" stroke="#0284C7" stroke-width="1.2"/>
+  <text x="56.0" y="802.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="12" font-weight="700" fill="#0284C7" text-anchor="start">④ 事实事件账本与恢复索引</text>
+  <text x="56.0" y="821.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">events.jsonl：输入/输出/用量/old_logprobs/SHA</text>
+  <text x="56.0" y="838.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">index.sqlite3：可重建索引；支持断点续训不重更</text>
+  <rect x="424.0" y="82.0" width="686.0" height="788.0" rx="14" fill="#FFFFFF" stroke="#334155" stroke-width="1.8" stroke-dasharray="7 4" filter="url(#shadow)"/>
+  <rect x="442.0" y="96.0" width="360.0" height="26.0" rx="13.0" fill="#0F172A" stroke="#0F172A" stroke-width="1.1"/>
+  <text x="622.0" y="113.3" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="12" font-weight="600" fill="#FFFFFF" text-anchor="middle">双层 Harness（外层最多 3 轮 · 内层 3~6 步 ReAct）</text>
+  <text x="818.0" y="114.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="12" font-weight="600" fill="#475569" text-anchor="start">最多经过 3 次 Tester · 真绿灯即早停</text>
+  <rect x="442.0" y="136.0" width="206.0" height="74.0" rx="8" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.3"/>
+  <text x="452.0" y="156.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.5" font-weight="700" fill="#DC2626" text-anchor="start">1. YAML &amp; 5 条 DAG 硬校验</text>
+  <text x="452.0" y="175.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">无环/首层空ref/只读并发/末层T</text>
+  <text x="452.0" y="191.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">失败：扣 -0.2~-0.6 耗1轮，留旧补丁</text>
+  <rect x="664.0" y="136.0" width="206.0" height="74.0" rx="8" fill="#EEF2FF" stroke="#4F46E5" stroke-width="1.3"/>
+  <text x="674.0" y="156.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.5" font-weight="700" fill="#4F46E5" text-anchor="start">2. 按 step 逐层调度执行</text>
+  <text x="674.0" y="175.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">同层只读角色并发调用 vLLM</text>
+  <text x="674.0" y="191.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">写手 C 独占层，绝不同层并发写</text>
+  <rect x="886.0" y="136.0" width="206.0" height="74.0" rx="8" fill="#F0F9FF" stroke="#0284C7" stroke-width="1.3"/>
+  <text x="896.0" y="156.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.5" font-weight="700" fill="#0284C7" text-anchor="start">3. Tester 真绿灯早停判定</text>
+  <text x="896.0" y="175.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">通过：Early Stopping 自动抽补丁</text>
+  <text x="896.0" y="191.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">失败：写 View/Mem 回传 Main 下一轮</text>
+  <line x1="648.0" y1="173.0" x2="663.0" y2="173.0" stroke="#1E293B" stroke-width="1.9" marker-end="url(#arr-intra)"/>
+  <line x1="870.0" y1="173.0" x2="885.0" y2="173.0" stroke="#1E293B" stroke-width="1.9" marker-end="url(#arr-intra)"/>
+  <rect x="442.0" y="228.0" width="650.0" height="444.0" rx="10" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.4"/>
+  <text x="458.0" y="252.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="13" font-weight="700" fill="#0F172A" text-anchor="start">内层 5 个零重叠 Sub-Agent（共享 1 份冻结 Qwen3-8B · vLLM · 固定 T=0 · 零梯度）</text>
+  <text x="458.0" y="272.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.0" font-weight="400" fill="#475569" text-anchor="start">每节点输入：Issue/Role + 磁盘Workspace + 轮内ref(实) + 跨轮prev.*(红虚) + 自记忆Mem(绿点) + 战报View(紫)</text>
+  <rect x="458.0" y="286.0" width="304.0" height="114.0" rx="9" fill="#FFFFFF" stroke="#F97316" stroke-width="1.5"/>
+  <circle cx="484.0" cy="316.0" r="15.0" fill="#F97316" stroke="#FFFFFF" stroke-width="2.4" filter="url(#node-shadow)"/>
+  <text x="484.0" y="320.9" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="12.75" font-weight="700" fill="#FFFFFF" text-anchor="middle">S</text>
+  <text x="508.0" y="320.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="12.5" font-weight="700" fill="#C2410C" text-anchor="start">searcher · 代码定位员</text>
+  <text x="472.0" y="344.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">职责：在大仓库精准找文件/类/函数/旧测试</text>
+  <text x="472.0" y="362.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">工具：Read / Glob / Grep（严格只读）</text>
+  <text x="472.0" y="380.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">交付：《定位与上下文简报》（走 ref 边）</text>
+  <rect x="774.0" y="286.0" width="304.0" height="114.0" rx="9" fill="#FFFFFF" stroke="#10B981" stroke-width="1.5"/>
+  <circle cx="800.0" cy="316.0" r="15.0" fill="#10B981" stroke="#FFFFFF" stroke-width="2.4" filter="url(#node-shadow)"/>
+  <text x="800.0" y="320.9" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="12.75" font-weight="700" fill="#FFFFFF" text-anchor="middle">P</text>
+  <text x="824.0" y="320.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="12.5" font-weight="700" fill="#047857" text-anchor="start">planner · 根因与方案师</text>
+  <text x="788.0" y="344.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">职责：分析 Bug 根因，制定跨文件修改蓝图</text>
+  <text x="788.0" y="362.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">工具：Read / Glob（只读核对，不写码）</text>
+  <text x="788.0" y="380.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">交付：《根因与修复蓝图》（走 ref 边）</text>
+  <rect x="458.0" y="412.0" width="304.0" height="114.0" rx="9" fill="#FFFFFF" stroke="#4F46E5" stroke-width="1.5"/>
+  <circle cx="484.0" cy="442.0" r="15.0" fill="#4F46E5" stroke="#FFFFFF" stroke-width="2.4" filter="url(#node-shadow)"/>
+  <text x="484.0" y="446.9" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="12.75" font-weight="700" fill="#FFFFFF" text-anchor="middle">C</text>
+  <text x="508.0" y="446.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="12.5" font-weight="700" fill="#3730A3" text-anchor="start">coder · 补丁工程师（唯一写手）</text>
+  <text x="472.0" y="470.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">职责：唯一改仓库源码的角色（首轮修+返修）</text>
+  <text x="472.0" y="488.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">工具：6 工具全开（Bash 限轻量冒烟）</text>
+  <text x="472.0" y="506.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">交付：磁盘代码改动 + 《补丁改动说明》</text>
+  <rect x="774.0" y="412.0" width="304.0" height="114.0" rx="9" fill="#FFFFFF" stroke="#D97706" stroke-width="1.5"/>
+  <circle cx="800.0" cy="442.0" r="15.0" fill="#D97706" stroke="#FFFFFF" stroke-width="2.4" filter="url(#node-shadow)"/>
+  <text x="800.0" y="446.9" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="12.75" font-weight="700" fill="#FFFFFF" text-anchor="middle">R</text>
+  <text x="824.0" y="446.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="12.5" font-weight="700" fill="#B45309" text-anchor="start">reviewer · 代码审查总监</text>
+  <text x="788.0" y="470.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">职责：T1 审风险；T2/3 审 git diff + 报错</text>
+  <text x="788.0" y="488.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">工具：Read / Glob / Grep（严格只读不改码）</text>
+  <text x="788.0" y="506.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">交付：《审查风险 / 驳回意见》（走 ref 边）</text>
+  <rect x="458.0" y="538.0" width="620.0" height="120.0" rx="9" fill="#F0F9FF" stroke="#0284C7" stroke-width="1.7"/>
+  <circle cx="484.0" cy="566.0" r="16.0" fill="#0284C7" stroke="#FFFFFF" stroke-width="2.4" filter="url(#node-shadow)"/>
+  <text x="484.0" y="571.3" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="13.6" font-weight="700" fill="#FFFFFF" text-anchor="middle">T</text>
+  <text x="510.0" y="571.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="13" font-weight="700" fill="#0369A1" text-anchor="start">tester · 双检复现与回归测试官（每轮末层必跑 · 严禁修改仓库源码）</text>
+  <text x="472.0" y="596.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="400" fill="#0F172A" text-anchor="start">① Fail-on-Base 核验：在只读原始 base_commit 上跑 /tmp 复现脚本，必须先失败才算有效复现（彻底防假绿灯早停！）</text>
+  <text x="472.0" y="615.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="400" fill="#0F172A" text-anchor="start">② Pass-on-Candidate + 回归检查：同脚本在候选补丁上由挂转绿 + 跑仓库现有 pytest 回归用例防改坏老功能</text>
+  <text x="472.0" y="634.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="400" fill="#0F172A" text-anchor="start">③ 工具：Read / Glob / Grep + /tmp 内 Bash ｜ 交付：《验收战报》写入 View^(k) 并判定是否早停</text>
+  <rect x="442.0" y="686.0" width="650.0" height="168.0" rx="10" fill="#FFFBEB" stroke="#D97706" stroke-width="1.5"/>
+  <text x="458.0" y="710.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="13" font-weight="700" fill="#92400E" text-anchor="start">6 个基础工具 + 预构建断网 SWE Docker 沙盒 + vLLM 并发服务（vGPU-32GB）</text>
+  <rect x="458.0" y="722.0" width="98.0" height="46.0" rx="6" fill="#FFFFFF" stroke="#F59E0B" stroke-width="1.1"/>
+  <text x="507.0" y="740.0" font-family="SF Mono, Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#B45309" text-anchor="middle">Read</text>
+  <text x="507.0" y="758.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10" font-weight="400" fill="#475569" text-anchor="middle">只读行号查看</text>
+  <rect x="562.0" y="722.0" width="98.0" height="46.0" rx="6" fill="#FFFFFF" stroke="#F59E0B" stroke-width="1.1"/>
+  <text x="611.0" y="740.0" font-family="SF Mono, Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#B45309" text-anchor="middle">Glob</text>
+  <text x="611.0" y="758.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10" font-weight="400" fill="#475569" text-anchor="middle">路径通配列举</text>
+  <rect x="666.0" y="722.0" width="98.0" height="46.0" rx="6" fill="#FFFFFF" stroke="#F59E0B" stroke-width="1.1"/>
+  <text x="715.0" y="740.0" font-family="SF Mono, Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#B45309" text-anchor="middle">Grep</text>
+  <text x="715.0" y="758.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10" font-weight="400" fill="#475569" text-anchor="middle">正则搜索定位</text>
+  <rect x="770.0" y="722.0" width="98.0" height="46.0" rx="6" fill="#FFFFFF" stroke="#F59E0B" stroke-width="1.1"/>
+  <text x="819.0" y="740.0" font-family="SF Mono, Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#B45309" text-anchor="middle">Write</text>
+  <text x="819.0" y="758.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10" font-weight="400" fill="#475569" text-anchor="middle">创建/重写文件</text>
+  <rect x="874.0" y="722.0" width="98.0" height="46.0" rx="6" fill="#FFFFFF" stroke="#F59E0B" stroke-width="1.1"/>
+  <text x="923.0" y="740.0" font-family="SF Mono, Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#B45309" text-anchor="middle">Edit</text>
+  <text x="923.0" y="758.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10" font-weight="400" fill="#475569" text-anchor="middle">精确文本替换</text>
+  <rect x="978.0" y="722.0" width="98.0" height="46.0" rx="6" fill="#FFFFFF" stroke="#F59E0B" stroke-width="1.1"/>
+  <text x="1027.0" y="740.0" font-family="SF Mono, Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#B45309" text-anchor="middle">Bash</text>
+  <text x="1027.0" y="758.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10" font-weight="400" fill="#475569" text-anchor="middle">容器执行测试</text>
+  <text x="458.0" y="790.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="400" fill="#78350F" text-anchor="start">• 硬件与引擎：优先 RTX 4090 (sm_89, 实机验收显存) + 固定版 vLLM+AWQ（要求 sm_75+，排除 V100）</text>
+  <text x="458.0" y="809.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="400" fill="#78350F" text-anchor="start">• 沙盒净化与隔离：启动前清理镜像残留 Git 历史（reflog/gc）；GRPO 同组 G=4 独立容器与工作区</text>
+  <text x="458.0" y="828.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="400" fill="#78350F" text-anchor="start">• 成本控制：集中选 5~6 个高频仓库共享底层镜像（40~60 GB），全角色输入/输出 Token 计入统一上限</text>
+  <rect x="1148.0" y="82.0" width="384.0" height="152.0" rx="12" fill="#F0FDF4" stroke="#16A34A" stroke-width="1.6" filter="url(#shadow)"/>
+  <text x="1164.0" y="108.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="14" font-weight="700" fill="#166534" text-anchor="start">① 完整补丁导出与真实应用核验</text>
+  <text x="1164.0" y="132.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.5" font-weight="400" fill="#14532D" text-anchor="start">• 相对固定 base_commit 收集全部增/删/改文件</text>
+  <text x="1164.0" y="152.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.5" font-weight="400" fill="#14532D" text-anchor="start">• 在干净副本真正 git apply 落盘后逐文件比哈希</text>
+  <text x="1164.0" y="172.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.5" font-weight="400" fill="#14532D" text-anchor="start">• 核验不一致记交付故障（绝不误记为模型 0 分）</text>
+  <text x="1164.0" y="192.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.5" font-weight="400" fill="#14532D" text-anchor="start">• 绑定：instance_id + base_commit + patch_sha + 镜像</text>
+  <rect x="1148.0" y="256.0" width="384.0" height="148.0" rx="12" fill="#FEF3C7" stroke="#D97706" stroke-width="1.6" filter="url(#shadow)"/>
+  <text x="1164.0" y="282.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="14" font-weight="700" fill="#92400E" text-anchor="start">② 官方隐藏评分器（离线隔离）</text>
+  <text x="1164.0" y="306.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.5" font-weight="400" fill="#78350F" text-anchor="start">• 叠加官方隐藏测试补丁，运行两批 pytest：</text>
+  <text x="1164.0" y="326.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.5" font-weight="400" fill="#78350F" text-anchor="start">  - FAIL_TO_PASS：新 Bug 修复率 r_f2p</text>
+  <text x="1164.0" y="346.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.5" font-weight="400" fill="#78350F" text-anchor="start">  - PASS_TO_PASS：旧回归保留率 r_p2p（空列表按 1.0）</text>
+  <text x="1164.0" y="366.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.5" font-weight="400" fill="#78350F" text-anchor="start">• 隐藏测试名/参考补丁/难度标签严禁回流至模型输入</text>
+  <rect x="1148.0" y="426.0" width="384.0" height="186.0" rx="12" fill="#FFF1F2" stroke="#E11D48" stroke-width="1.6" filter="url(#shadow)"/>
+  <text x="1164.0" y="452.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="14" font-weight="700" fill="#9F1239" text-anchor="start">③ 整局单次结算 · 单调防刷分奖励 R(τ)</text>
+  <text x="1164.0" y="476.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.2" font-weight="400" fill="#4C0519" text-anchor="start">R(τ) = R_code + R_turn + R_topo</text>
+  <text x="1164.0" y="495.5" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.2" font-weight="400" fill="#4C0519" text-anchor="start">• R_code ∈ [0, 2.50]：1.5·r_f2p·r_p2p + 1.0·I[Resolved]</text>
+  <text x="1164.0" y="515.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.2" font-weight="400" fill="#4C0519" text-anchor="start">• R_turn ∈ {0, 0.15, 0.30}：仅 Resolved 按轮次发早停奖</text>
+  <text x="1164.0" y="534.5" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.2" font-weight="400" fill="#4C0519" text-anchor="start">• R_topo ∈ [-0.60, +0.20]：整局 K_run 轮均值（必≥1）</text>
+  <text x="1164.0" y="554.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.2" font-weight="400" fill="#4C0519" text-anchor="start">  合规 +0.20·min(S/12,1) ｜ 超员 0.25·tanh(...) ｜ 错格式负分</text>
+  <text x="1164.0" y="573.5" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.2" font-weight="400" fill="#4C0519" text-anchor="start">★ 数学证明：任意全解 ≥ 2.05 &gt; 任意部分修 &lt; 1.70</text>
+  <rect x="1148.0" y="634.0" width="384.0" height="236.0" rx="12" fill="#EEF2FF" stroke="#4F46E5" stroke-width="1.8" filter="url(#shadow)"/>
+  <text x="1164.0" y="660.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="14" font-weight="700" fill="#312E81" text-anchor="start">④ 串行训练闭环：B3 (SFT) → B4 (GRPO)</text>
+  <text x="1164.0" y="684.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.2" font-weight="400" fill="#1E1B4B" text-anchor="start">• Stage 4 · SFT (B3)：150 题 SWE-Gym</text>
+  <text x="1164.0" y="703.5" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.2" font-weight="400" fill="#1E1B4B" text-anchor="start">  (50 真跑 ~150-180 轮级样本 + 100 扩增 300 合成图)</text>
+  <text x="1164.0" y="723.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.2" font-weight="400" fill="#1E1B4B" text-anchor="start">  过 5 道筛子清洗 → 封存 b3_sft_lora + b3_merged(π_ref)</text>
+  <text x="1164.0" y="742.5" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.2" font-weight="400" fill="#1E1B4B" text-anchor="start">• Stage 5 · GRPO (B4)：从 b3_merged 起训，80 题 × G=4</text>
+  <text x="1164.0" y="762.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.2" font-weight="400" fill="#1E1B4B" text-anchor="start">  (480~640 Rollouts)，仅 Main 输出 Mask=1 算梯度</text>
+  <text x="1164.0" y="781.5" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.2" font-weight="400" fill="#1E1B4B" text-anchor="start">• 3 条护栏：按 L_i 归一 + KL(β=0.04) + logprob ≤ 1e-3</text>
+  <text x="1164.0" y="801.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.2" font-weight="400" fill="#1E1B4B" text-anchor="start">• 冻结 8B 工人零梯度；容器故障隔离与同分组跳过留档</text>
+  <line x1="386.0" y1="173.0" x2="440.0" y2="173.0" stroke="#2563EB" stroke-width="2.2" marker-end="url(#arr-train)"/>
+  <rect x="383.2" y="148.0" width="59.6" height="15.0" rx="4" fill="#FFFFFF" stroke="#2563EB" stroke-width="0.7"/>
+  <text x="413.0" y="159.2" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10" font-weight="600" fill="#2563EB" text-anchor="middle">YAML DAG</text>
+  <path d="M 442 292 L 404 292 L 404 282 L 388 282" fill="none" stroke="#7C3AED" stroke-width="1.6" stroke-dasharray="7 3 2 3" marker-end="url(#arr-view)"/>
+  <rect x="380.0" y="304.0" width="52.0" height="15.0" rx="4" fill="#FFFFFF" stroke="#7C3AED" stroke-width="0.7"/>
+  <text x="406.0" y="315.2" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10" font-weight="600" fill="#7C3AED" text-anchor="middle">上轮战报</text>
+  <line x1="386.0" y1="566.0" x2="424.0" y2="566.0" stroke="#475569" stroke-width="1.7" marker-start="url(#arr-disk)" marker-end="url(#arr-disk)"/>
+  <line x1="386.0" y1="650.0" x2="424.0" y2="650.0" stroke="#059669" stroke-width="2.0" stroke-dasharray="2.2 3.5" marker-start="url(#arr-self)" marker-end="url(#arr-self)"/>
+  <line x1="1092.0" y1="173.0" x2="1146.0" y2="158.0" stroke="#1E293B" stroke-width="1.9" marker-end="url(#arr-intra)"/>
+  <rect x="1104.5" y="138.0" width="31.0" height="15.0" rx="4" fill="#FFFFFF" stroke="#1E293B" stroke-width="0.7"/>
+  <text x="1120.0" y="149.2" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10" font-weight="600" fill="#1E293B" text-anchor="middle">交卷</text>
+  <line x1="1340.0" y1="234.0" x2="1340.0" y2="254.0" stroke="#1E293B" stroke-width="1.9" marker-end="url(#arr-intra)"/>
+  <line x1="1340.0" y1="404.0" x2="1340.0" y2="424.0" stroke="#1E293B" stroke-width="1.9" marker-end="url(#arr-intra)"/>
+  <line x1="1340.0" y1="612.0" x2="1340.0" y2="632.0" stroke="#1E293B" stroke-width="1.9" marker-end="url(#arr-intra)"/>
+  <path d="M 1148 852 L 1126 852 L 1126 888 L 12 888 L 12 200 L 26 200" fill="none" stroke="#2563EB" stroke-width="2.2" marker-end="url(#arr-train)"/>
+  <rect x="648.6" y="874.0" width="222.8" height="15.0" rx="4" fill="#FFFFFF" stroke="#2563EB" stroke-width="0.7"/>
+  <text x="760.0" y="885.2" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10" font-weight="600" fill="#2563EB" text-anchor="middle">仅更新 Main LoRA 权重（8B 冻结零梯度）</text>
+</svg>

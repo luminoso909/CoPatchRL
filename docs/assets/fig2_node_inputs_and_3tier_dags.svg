@@ -1,0 +1,332 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1560" height="1140" viewBox="0 0 1560 1140">
+<defs>
+  <marker id="arr-intra" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse"><path d="M 0.5 1.2 L 9 5 L 0.5 8.8 z" fill="#1E293B"/></marker><marker id="arr-cross" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse"><path d="M 0.5 1.2 L 9 5 L 0.5 8.8 z" fill="#DC2626"/></marker><marker id="arr-self" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse"><path d="M 0.5 1.2 L 9 5 L 0.5 8.8 z" fill="#059669"/></marker><marker id="arr-view" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse"><path d="M 0.5 1.2 L 9 5 L 0.5 8.8 z" fill="#7C3AED"/></marker><marker id="arr-disk" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse"><path d="M 0.5 1.2 L 9 5 L 0.5 8.8 z" fill="#475569"/></marker><marker id="arr-train" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse"><path d="M 0.5 1.2 L 9 5 L 0.5 8.8 z" fill="#2563EB"/></marker>
+  <filter id="shadow" x="-4%" y="-4%" width="108%" height="112%">
+    <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0F172A" flood-opacity="0.06"/>
+  </filter>
+  <filter id="node-shadow" x="-15%" y="-15%" width="130%" height="130%">
+    <feDropShadow dx="0" dy="1.5" stdDeviation="2" flood-color="#0F172A" flood-opacity="0.16"/>
+  </filter>
+</defs>
+<rect width="1560" height="1140" fill="#FFFFFF"/>
+  <text x="30.0" y="38.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="20" font-weight="700" fill="#0F172A" text-anchor="start">图 2 · 节点 v_i^(k) 五路信息流入解剖（对齐论文 Eq. 14）与三档难度 3 轮动态 DAG 演化详图</text>
+  <text x="30.0" y="60.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">严格区分为 4 类信息连线 + 磁盘共享工作区：文字简报、跨轮蓝图、自记忆与报错战报沿连线流动；真实仓库源码永远留在磁盘按需读写</text>
+  <rect x="28.0" y="72.0" width="1504.0" height="34.0" rx="8" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.1"/>
+  <line x1="44" y1="89" x2="72" y2="89" stroke="#1E293B" stroke-width="1.9" marker-end="url(#arr-intra)"/>
+  <text x="79.0" y="93.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="600" fill="#1E293B" text-anchor="start">轮内边 E_intra (ref)</text>
+  <line x1="225.6" y1="89" x2="253.6" y2="89" stroke="#DC2626" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#arr-cross)"/>
+  <text x="260.6" y="93.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="600" fill="#DC2626" text-anchor="start">跨轮跨人边 E_cross (prev.*)</text>
+  <line x1="449.1" y1="89" x2="477.1" y2="89" stroke="#059669" stroke-width="2.0" stroke-dasharray="2.2 3.5" marker-end="url(#arr-self)"/>
+  <text x="484.1" y="93.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="600" fill="#059669" text-anchor="start">跨轮自记忆边 E_self (自动 Mem)</text>
+  <line x1="686.7" y1="89" x2="714.7" y2="89" stroke="#7C3AED" stroke-width="1.6" stroke-dasharray="7 3 2 3" marker-end="url(#arr-view)"/>
+  <text x="721.7" y="93.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="600" fill="#7C3AED" text-anchor="start">全局报错战报 (自动 View)</text>
+  <line x1="885.3000000000001" y1="89" x2="913.3000000000001" y2="89" stroke="#475569" stroke-width="1.7" marker-end="url(#arr-disk)"/>
+  <text x="920.3" y="93.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="600" fill="#475569" text-anchor="start">磁盘工作区读写 (6 工具)</text>
+  <circle cx="1117" cy="89" r="8" fill="#F97316"/>
+  <text x="1117.0" y="92.2" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="9.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">S</text>
+  <text x="1129.0" y="93.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="600" fill="#334155" text-anchor="start">Searcher</text>
+  <circle cx="1199" cy="89" r="8" fill="#10B981"/>
+  <text x="1199.0" y="92.2" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="9.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">P</text>
+  <text x="1211.0" y="93.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="600" fill="#334155" text-anchor="start">Planner</text>
+  <circle cx="1281" cy="89" r="8" fill="#4F46E5"/>
+  <text x="1281.0" y="92.2" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="9.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">C</text>
+  <text x="1293.0" y="93.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="600" fill="#334155" text-anchor="start">Coder</text>
+  <circle cx="1363" cy="89" r="8" fill="#D97706"/>
+  <text x="1363.0" y="92.2" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="9.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">R</text>
+  <text x="1375.0" y="93.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="600" fill="#334155" text-anchor="start">Reviewer</text>
+  <circle cx="1445" cy="89" r="8" fill="#0284C7"/>
+  <text x="1445.0" y="92.2" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="9.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">T</text>
+  <text x="1457.0" y="93.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="600" fill="#334155" text-anchor="start">Tester</text>
+  <rect x="28.0" y="118.0" width="1504.0" height="338.0" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5" filter="url(#shadow)"/>
+  <rect x="44.0" y="132.0" width="420.0" height="24.0" rx="12.0" fill="#0F172A" stroke="#0F172A" stroke-width="1.1"/>
+  <text x="254.0" y="148.1" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.5" font-weight="600" fill="#FFFFFF" text-anchor="middle">上半区：单个节点 v_i^(k) 到底收到哪些信息？（以 Turn 2 的 Coder 为例）</text>
+  <text x="480.0" y="149.0" font-family="SF Mono, Menlo, Consolas, monospace" font-size="11.5" font-weight="600" fill="#334155" text-anchor="start">条件输出公式：M_i^(k) ~ P(M | Issue, Role_i, Workspace, View^(k-1), Mem_i^(&lt;k), {M_j^(k) : intra}, {M_j^(k-1) : cross})</text>
+  <rect x="48.0" y="168.0" width="468.0" height="48.0" rx="8" fill="#FFFFFF" stroke="#1E293B" stroke-width="1.3"/>
+  <text x="60.0" y="188.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.5" font-weight="700" fill="#1E293B" text-anchor="start">① 轮内边 E_intra（YAML ref: [searcher, reviewer]）</text>
+  <text x="60.0" y="206.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">接收同轮更早 step 节点的短报告：S 的调用链定位 + R 的本轮 diff 审查意见</text>
+  <rect x="48.0" y="224.0" width="468.0" height="48.0" rx="8" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.3"/>
+  <text x="60.0" y="244.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.5" font-weight="700" fill="#DC2626" text-anchor="start">② 跨轮跨人边 E_cross（YAML ref: [prev.planner]）</text>
+  <text x="60.0" y="262.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">显式复用 Turn 1 其他角色的交付物（如 Turn 1 Planner 的根因蓝图，省掉重跑 P！）</text>
+  <rect x="48.0" y="280.0" width="468.0" height="48.0" rx="8" fill="#ECFDF5" stroke="#059669" stroke-width="1.3"/>
+  <text x="60.0" y="300.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.5" font-weight="700" fill="#059669" text-anchor="start">③ 跨轮自记忆边 E_self（Harness 自动注入 Mem_C^(&lt;2)）</text>
+  <text x="60.0" y="318.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">只要同一角色跨轮再次出场，自动带入自己前几轮改动点与失败教训摘要</text>
+  <rect x="48.0" y="336.0" width="468.0" height="48.0" rx="8" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.3"/>
+  <text x="60.0" y="356.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.5" font-weight="700" fill="#7C3AED" text-anchor="start">④ 全局报错战报 View^(1)（Harness 默认只读桌面）</text>
+  <text x="60.0" y="374.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">上轮 Tester 的双检失败类型、精简 Traceback 与 git diff --stat（每节点只读可见）</text>
+  <rect x="48.0" y="392.0" width="468.0" height="48.0" rx="8" fill="#F1F5F9" stroke="#475569" stroke-width="1.3"/>
+  <text x="60.0" y="412.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.5" font-weight="700" fill="#475569" text-anchor="start">⑤ 磁盘工作区 + Issue + Role 底座（6 工具按需读写）</text>
+  <text x="60.0" y="430.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">几十万行源码永远留磁盘，不走对话连线复制；C 通过 Read/Edit/Bash 直接改盘</text>
+  <rect x="658.0" y="182.0" width="386.0" height="240.0" rx="14" fill="#EEF2FF" stroke="#4F46E5" stroke-width="2.2" filter="url(#shadow)"/>
+  <circle cx="708.0" cy="232.0" r="24.0" fill="#4F46E5" stroke="#FFFFFF" stroke-width="2.4" filter="url(#node-shadow)"/>
+  <text x="708.0" y="239.9" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="20.4" font-weight="700" fill="#FFFFFF" text-anchor="middle">C</text>
+  <text x="746.0" y="224.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="16" font-weight="700" fill="#312E81" text-anchor="start">目标节点 v_C^(2) · Coder</text>
+  <text x="746.0" y="246.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.5" font-weight="600" fill="#4338CA" text-anchor="start">Turn 2 · Step 2 ｜ 共享冻结 Qwen3-8B (T=0)</text>
+  <rect x="676.0" y="272.0" width="350.0" height="134.0" rx="8" fill="#FFFFFF" stroke="#A5B4FC" stroke-width="1.1"/>
+  <text x="688.0" y="294.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.5" font-weight="700" fill="#1E1B4B" text-anchor="start">内层执行机制（短步 3~6 步 ReAct 循环）：</text>
+  <text x="688.0" y="314.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="400" fill="#334155" text-anchor="start">1. 汇总左侧 4 路结构化文本线索（零整库源码堆叠）</text>
+  <text x="688.0" y="332.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="400" fill="#334155" text-anchor="start">2. 用 Read / Grep 按需查看磁盘中的精确报错行上下文</text>
+  <text x="688.0" y="350.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="400" fill="#334155" text-anchor="start">3. 用 Edit / Write 直接更新磁盘工作区源码</text>
+  <text x="688.0" y="368.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="400" fill="#334155" text-anchor="start">4. 用 Bash 跑轻量定向单测冒烟，避免明显语法错</text>
+  <text x="688.0" y="386.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="400" fill="#334155" text-anchor="start">5. 输出精简《补丁改动说明》M_C^(2)（供下游与记忆）</text>
+  <line x1="516.0" y1="192.0" x2="656.0" y2="222.0" stroke="#1E293B" stroke-width="1.9" marker-end="url(#arr-intra)"/>
+  <rect x="558.1" y="193.0" width="55.8" height="15.0" rx="4" fill="#FFFFFF" stroke="#1E293B" stroke-width="0.7"/>
+  <text x="586.0" y="204.2" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10" font-weight="600" fill="#1E293B" text-anchor="middle">轮内 ref</text>
+  <line x1="516.0" y1="248.0" x2="656.0" y2="264.0" stroke="#DC2626" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#arr-cross)"/>
+  <rect x="562.4" y="242.0" width="47.2" height="15.0" rx="4" fill="#FFFFFF" stroke="#DC2626" stroke-width="0.7"/>
+  <text x="586.0" y="253.2" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10" font-weight="600" fill="#DC2626" text-anchor="middle">prev.P</text>
+  <line x1="516.0" y1="304.0" x2="656.0" y2="304.0" stroke="#059669" stroke-width="2.0" stroke-dasharray="2.2 3.5" marker-end="url(#arr-self)"/>
+  <rect x="565.5" y="290.0" width="41.0" height="15.0" rx="4" fill="#FFFFFF" stroke="#059669" stroke-width="0.7"/>
+  <text x="586.0" y="301.2" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10" font-weight="600" fill="#059669" text-anchor="middle">Mem_C</text>
+  <line x1="516.0" y1="360.0" x2="656.0" y2="344.0" stroke="#7C3AED" stroke-width="1.6" stroke-dasharray="7 3 2 3" marker-end="url(#arr-view)"/>
+  <rect x="556.2" y="338.0" width="59.6" height="15.0" rx="4" fill="#FFFFFF" stroke="#7C3AED" stroke-width="0.7"/>
+  <text x="586.0" y="349.2" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10" font-weight="600" fill="#7C3AED" text-anchor="middle">View^(1)</text>
+  <line x1="516.0" y1="416.0" x2="656.0" y2="386.0" stroke="#475569" stroke-width="1.7" marker-start="url(#arr-disk)" marker-end="url(#arr-disk)"/>
+  <rect x="553.1" y="387.0" width="65.8" height="15.0" rx="4" fill="#FFFFFF" stroke="#475569" stroke-width="0.7"/>
+  <text x="586.0" y="398.2" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10" font-weight="600" fill="#475569" text-anchor="middle">Read/Edit</text>
+  <rect x="1176.0" y="184.0" width="336.0" height="70.0" rx="8" fill="#F0F9FF" stroke="#0284C7" stroke-width="1.3"/>
+  <text x="1188.0" y="208.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.5" font-weight="700" fill="#0284C7" text-anchor="start">→ 沿黑实线传本轮下游 T (Tester)</text>
+  <text x="1188.0" y="230.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">将 M_C^(2)《补丁说明》沿 ref:[coder] 交给 Step 3 的 T</text>
+  <rect x="1176.0" y="268.0" width="336.0" height="70.0" rx="8" fill="#ECFDF5" stroke="#059669" stroke-width="1.3"/>
+  <text x="1188.0" y="292.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.5" font-weight="700" fill="#059669" text-anchor="start">→ 写入私有记忆 Mem_C^(≤2)</text>
+  <text x="1188.0" y="314.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">追加本轮核心改动摘要，若进入 Turn 3 自动沿绿点线带入</text>
+  <rect x="1176.0" y="352.0" width="336.0" height="70.0" rx="8" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.3"/>
+  <text x="1188.0" y="376.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.5" font-weight="700" fill="#DC2626" text-anchor="start">→ 留档供下轮其他角色 prev.coder</text>
+  <text x="1188.0" y="398.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.5" font-weight="400" fill="#334155" text-anchor="start">若 Turn 2 失败，Turn 3 的 R 可沿红虚线审本轮 diff 与说明</text>
+  <line x1="1044.0" y1="240.0" x2="1174.0" y2="219.0" stroke="#1E293B" stroke-width="1.9" marker-end="url(#arr-intra)"/>
+  <rect x="1081.3" y="204.0" width="53.4" height="15.0" rx="4" fill="#FFFFFF" stroke="#1E293B" stroke-width="0.7"/>
+  <text x="1108.0" y="215.2" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10" font-weight="600" fill="#1E293B" text-anchor="middle">M_C^(2)</text>
+  <line x1="1044.0" y1="304.0" x2="1174.0" y2="304.0" stroke="#059669" stroke-width="2.0" stroke-dasharray="2.2 3.5" marker-end="url(#arr-self)"/>
+  <rect x="1080.1" y="280.0" width="55.8" height="15.0" rx="4" fill="#FFFFFF" stroke="#059669" stroke-width="0.7"/>
+  <text x="1108.0" y="291.2" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10" font-weight="600" fill="#059669" text-anchor="middle">追加 Mem</text>
+  <line x1="1044.0" y1="368.0" x2="1174.0" y2="386.0" stroke="#DC2626" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#arr-cross)"/>
+  <rect x="1084.4" y="380.0" width="47.2" height="15.0" rx="4" fill="#FFFFFF" stroke="#DC2626" stroke-width="0.7"/>
+  <text x="1108.0" y="391.2" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10" font-weight="600" fill="#DC2626" text-anchor="middle">prev.C</text>
+  <rect x="28.0" y="474.0" width="1504.0" height="646.0" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5" filter="url(#shadow)"/>
+  <rect x="44.0" y="488.0" width="490.0" height="24.0" rx="12.0" fill="#1E293B" stroke="#1E293B" stroke-width="1.1"/>
+  <text x="289.0" y="504.1" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.5" font-weight="600" fill="#FFFFFF" text-anchor="middle">下半区：Easy / Medium / Hard 三档难度 3 轮动态 DAG 演化全景（仿论文 Fig. 8 详版）</text>
+  <text x="550.0" y="505.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.5" font-weight="400" fill="#475569" text-anchor="start">注：难度标签仅由离线裁判持有，推理时 Main 不看标签；以下为初始范式，待 Stage 2 六题实测微调</text>
+  <rect x="44.0" y="524.0" width="1472.0" height="178.0" rx="10" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.1"/>
+  <rect x="56.0" y="538.0" width="176.0" height="150.0" rx="8" fill="#ECFDF5" stroke="#10B981" stroke-width="1.4"/>
+  <text x="70.0" y="564.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="15" font-weight="700" fill="#065F46" text-anchor="start">Easy 简单题</text>
+  <text x="70.0" y="588.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="400" fill="#047857" text-anchor="start">• 单轮上限：N_max = 3 人</text>
+  <text x="70.0" y="606.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="400" fill="#047857" text-anchor="start">• Verified：&lt;15 min</text>
+  <text x="70.0" y="624.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="400" fill="#047857" text-anchor="start">• Gym：1 文件 ≤15 行</text>
+  <text x="70.0" y="642.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="400" fill="#047857" text-anchor="start">• 特点：跳过 P/R，尽量</text>
+  <text x="70.0" y="660.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="400" fill="#047857" text-anchor="start">  1 轮直通早停拿 +0.30</text>
+  <ellipse cx="445.0" cy="616.0" rx="165.0" ry="64.0" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.5"/>
+  <text x="445.0" y="545.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.5" font-weight="700" fill="#334155" text-anchor="middle">Turn 1 · 极简 3 节点（通过即早停！）</text>
+  <ellipse cx="895.0" cy="616.0" rx="165.0" ry="64.0" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.5"/>
+  <text x="895.0" y="545.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.5" font-weight="700" fill="#334155" text-anchor="middle">Turn 2 · 按需唤醒 R 审 diff 返修</text>
+  <rect x="1140.0" y="574.0" width="348.0" height="84.0" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2" stroke-dasharray="5 3"/>
+  <text x="1314.0" y="608.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="13" font-weight="700" fill="#64748B" text-anchor="middle">Turn 3 通常无需进入</text>
+  <text x="1314.0" y="632.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="400" fill="#64748B" text-anchor="middle">若 2 轮仍挂，可由 R→C→T 或 C→T 兜底收尾</text>
+  <path d="M 359.0 616.0 L 423.0 616.0" fill="none" stroke="#1E293B" stroke-width="1.9" marker-end="url(#arr-intra)"/>
+  <rect x="375.5" y="596.0" width="31.0" height="15.0" rx="4" fill="#FFFFFF" stroke="#1E293B" stroke-width="0.7"/>
+  <text x="391.0" y="607.2" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10" font-weight="600" fill="#1E293B" text-anchor="middle">定位</text>
+  <path d="M 464.0 616.0 L 528.0 616.0" fill="none" stroke="#1E293B" stroke-width="1.9" marker-end="url(#arr-intra)"/>
+  <rect x="480.5" y="596.0" width="31.0" height="15.0" rx="4" fill="#FFFFFF" stroke="#1E293B" stroke-width="0.7"/>
+  <text x="496.0" y="607.2" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10" font-weight="600" fill="#1E293B" text-anchor="middle">补丁</text>
+  <path d="M 809.0 616.0 L 873.0 616.0" fill="none" stroke="#1E293B" stroke-width="1.9" marker-end="url(#arr-intra)"/>
+  <rect x="820.2" y="596.0" width="41.5" height="15.0" rx="4" fill="#FFFFFF" stroke="#1E293B" stroke-width="0.7"/>
+  <text x="841.0" y="607.2" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10" font-weight="600" fill="#1E293B" text-anchor="middle">审意见</text>
+  <path d="M 914.0 616.0 L 978.0 616.0" fill="none" stroke="#1E293B" stroke-width="1.9" marker-end="url(#arr-intra)"/>
+  <rect x="925.2" y="596.0" width="41.5" height="15.0" rx="4" fill="#FFFFFF" stroke="#1E293B" stroke-width="0.7"/>
+  <text x="946.0" y="607.2" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10" font-weight="600" fill="#1E293B" text-anchor="middle">新补丁</text>
+  <path d="M 462.5 608.7 Q 617.5 544.0 769.7 607.5" fill="none" stroke="#DC2626" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#arr-cross)"/>
+  <rect x="577.7" y="562.1" width="78.2" height="15.0" rx="4" fill="#FFFFFF" stroke="#DC2626" stroke-width="0.7"/>
+  <text x="616.8" y="573.3" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10" font-weight="600" fill="#DC2626" text-anchor="middle">prev.C diff</text>
+  <path d="M 569.0 616.0 L 768.0 616.0" fill="none" stroke="#7C3AED" stroke-width="1.6" stroke-dasharray="7 3 2 3" marker-end="url(#arr-view)"/>
+  <rect x="627.0" y="594.0" width="83.0" height="15.0" rx="4" fill="#FFFFFF" stroke="#7C3AED" stroke-width="0.7"/>
+  <text x="668.5" y="605.2" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10" font-weight="600" fill="#7C3AED" text-anchor="middle">View 报错战报</text>
+  <path d="M 463.0 622.2 Q 670.0 694.0 874.2 623.2" fill="none" stroke="#059669" stroke-width="2.0" stroke-dasharray="2.2 3.5" marker-end="url(#arr-self)"/>
+  <rect x="629.9" y="652.4" width="78.7" height="15.0" rx="4" fill="#FFFFFF" stroke="#059669" stroke-width="0.7"/>
+  <text x="669.3" y="663.6" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10" font-weight="600" fill="#059669" text-anchor="middle">Mem_C 自记忆</text>
+  <circle cx="340.0" cy="616.0" r="17.0" fill="#F97316" stroke="#FFFFFF" stroke-width="2.4" filter="url(#node-shadow)"/>
+  <text x="340.0" y="621.6" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="14.45" font-weight="700" fill="#FFFFFF" text-anchor="middle">S</text>
+  <text x="340.0" y="646.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.5" font-weight="600" fill="#334155" text-anchor="middle">Step1</text>
+  <circle cx="445.0" cy="616.0" r="17.0" fill="#4F46E5" stroke="#FFFFFF" stroke-width="2.4" filter="url(#node-shadow)"/>
+  <text x="445.0" y="621.6" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="14.45" font-weight="700" fill="#FFFFFF" text-anchor="middle">C</text>
+  <text x="445.0" y="646.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.5" font-weight="600" fill="#334155" text-anchor="middle">Step2</text>
+  <circle cx="550.0" cy="616.0" r="17.0" fill="#0284C7" stroke="#FFFFFF" stroke-width="2.4" filter="url(#node-shadow)"/>
+  <text x="550.0" y="621.6" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="14.45" font-weight="700" fill="#FFFFFF" text-anchor="middle">T</text>
+  <text x="550.0" y="646.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.5" font-weight="600" fill="#334155" text-anchor="middle">Step3</text>
+  <circle cx="790.0" cy="616.0" r="17.0" fill="#D97706" stroke="#FFFFFF" stroke-width="2.4" filter="url(#node-shadow)"/>
+  <text x="790.0" y="621.6" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="14.45" font-weight="700" fill="#FFFFFF" text-anchor="middle">R</text>
+  <text x="790.0" y="646.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.5" font-weight="600" fill="#334155" text-anchor="middle">Step1</text>
+  <circle cx="895.0" cy="616.0" r="17.0" fill="#4F46E5" stroke="#FFFFFF" stroke-width="2.4" filter="url(#node-shadow)"/>
+  <text x="895.0" y="621.6" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="14.45" font-weight="700" fill="#FFFFFF" text-anchor="middle">C</text>
+  <text x="895.0" y="646.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.5" font-weight="600" fill="#334155" text-anchor="middle">Step2</text>
+  <circle cx="1000.0" cy="616.0" r="17.0" fill="#0284C7" stroke="#FFFFFF" stroke-width="2.4" filter="url(#node-shadow)"/>
+  <text x="1000.0" y="621.6" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="14.45" font-weight="700" fill="#FFFFFF" text-anchor="middle">T</text>
+  <text x="1000.0" y="646.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.5" font-weight="600" fill="#334155" text-anchor="middle">Step3</text>
+  <rect x="44.0" y="714.0" width="1472.0" height="188.0" rx="10" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.1"/>
+  <rect x="56.0" y="728.0" width="176.0" height="160.0" rx="8" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.4"/>
+  <text x="70.0" y="754.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="15" font-weight="700" fill="#1E40AF" text-anchor="start">Medium 中等题</text>
+  <text x="70.0" y="778.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="400" fill="#1D4ED8" text-anchor="start">• 单轮上限：N_max = 4 人</text>
+  <text x="70.0" y="796.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="400" fill="#1D4ED8" text-anchor="start">• Verified：15m–1h</text>
+  <text x="70.0" y="814.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="400" fill="#1D4ED8" text-anchor="start">• Gym：1~2 文件 ≤50 行</text>
+  <text x="70.0" y="832.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="400" fill="#1D4ED8" text-anchor="start">• 特点：T1 先规划；T2</text>
+  <text x="70.0" y="850.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="400" fill="#1D4ED8" text-anchor="start">  S+R 并行且复用 prev.P</text>
+  <text x="70.0" y="868.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="400" fill="#1D4ED8" text-anchor="start">  跳过重跑 P 省 Token</text>
+  <ellipse cx="440.0" cy="810.0" rx="182.0" ry="72.0" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.5"/>
+  <text x="440.0" y="732.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.5" font-weight="700" fill="#334155" text-anchor="middle">Turn 1 · 4 节点（先定位规划再修）</text>
+  <ellipse cx="900.0" cy="810.0" rx="172.0" ry="76.0" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.5"/>
+  <text x="900.0" y="732.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.5" font-weight="700" fill="#334155" text-anchor="middle">Turn 2 · 4 节点 3 步（S+R 同层并行！）</text>
+  <ellipse cx="1340.0" cy="810.0" rx="142.0" ry="62.0" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.5"/>
+  <text x="1340.0" y="742.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.5" font-weight="700" fill="#334155" text-anchor="middle">Turn 3 · 2 节点兜底收尾</text>
+  <path d="M 319.0 810.0 L 370.0 810.0" fill="none" stroke="#1E293B" stroke-width="1.9" marker-end="url(#arr-intra)"/>
+  <path d="M 411.0 810.0 L 464.0 810.0" fill="none" stroke="#1E293B" stroke-width="1.9" marker-end="url(#arr-intra)"/>
+  <path d="M 505.0 810.0 L 556.0 810.0" fill="none" stroke="#1E293B" stroke-width="1.9" marker-end="url(#arr-intra)"/>
+  <path d="M 808.2 779.5 L 888.9 803.7" fill="none" stroke="#1E293B" stroke-width="1.9" marker-end="url(#arr-intra)"/>
+  <path d="M 808.2 840.5 L 888.9 816.3" fill="none" stroke="#1E293B" stroke-width="1.9" marker-end="url(#arr-intra)"/>
+  <path d="M 929.0 810.0 L 994.0 810.0" fill="none" stroke="#1E293B" stroke-width="1.9" marker-end="url(#arr-intra)"/>
+  <path d="M 1297.0 810.0 L 1380.0 810.0" fill="none" stroke="#1E293B" stroke-width="1.9" marker-end="url(#arr-intra)"/>
+  <rect x="1312.5" y="790.0" width="52.0" height="15.0" rx="4" fill="#FFFFFF" stroke="#1E293B" stroke-width="0.7"/>
+  <text x="1338.5" y="801.2" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10" font-weight="600" fill="#1E293B" text-anchor="middle">终局补丁</text>
+  <path d="M 318.0 803.8 Q 545.0 726.0 768.4 769.8" fill="none" stroke="#059669" stroke-width="2.0" stroke-dasharray="2.2 3.5" marker-end="url(#arr-self)"/>
+  <rect x="471.6" y="740.4" width="41.0" height="15.0" rx="4" fill="#FFFFFF" stroke="#059669" stroke-width="0.7"/>
+  <text x="492.1" y="751.6" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10" font-weight="600" fill="#059669" text-anchor="middle">Mem_S</text>
+  <path d="M 409.9 803.6 Q 651.0 718.0 889.3 802.6" fill="none" stroke="#DC2626" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#arr-cross)"/>
+  <rect x="624.5" y="746.6" width="143.6" height="15.0" rx="4" fill="#FFFFFF" stroke="#DC2626" stroke-width="0.7"/>
+  <text x="696.3" y="757.8" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10" font-weight="600" fill="#DC2626" text-anchor="middle">prev.P 原蓝图（免重跑P）</text>
+  <path d="M 503.3 817.9 Q 638.0 880.0 768.5 850.8" fill="none" stroke="#DC2626" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#arr-cross)"/>
+  <rect x="597.8" y="851.2" width="78.2" height="15.0" rx="4" fill="#FFFFFF" stroke="#DC2626" stroke-width="0.7"/>
+  <text x="636.9" y="862.4" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10" font-weight="600" fill="#DC2626" text-anchor="middle">prev.C diff</text>
+  <path d="M 596.4 805.1 Q 684.0 782.0 768.1 775.7" fill="none" stroke="#7C3AED" stroke-width="1.6" stroke-dasharray="7 3 2 3" marker-end="url(#arr-view)"/>
+  <rect x="642.1" y="768.2" width="62.0" height="15.0" rx="4" fill="#FFFFFF" stroke="#7C3AED" stroke-width="0.7"/>
+  <text x="673.1" y="779.4" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10" font-weight="600" fill="#7C3AED" text-anchor="middle">View 报错</text>
+  <path d="M 596.4 814.9 Q 684.0 838.0 768.1 844.3" fill="none" stroke="#7C3AED" stroke-width="1.6" stroke-dasharray="7 3 2 3" marker-end="url(#arr-view)"/>
+  <path d="M 808.4 850.8 Q 1034.0 910.0 1257.6 818.3" fill="none" stroke="#DC2626" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#arr-cross)"/>
+  <rect x="996.3" y="866.3" width="74.4" height="15.0" rx="4" fill="#FFFFFF" stroke="#DC2626" stroke-width="0.7"/>
+  <text x="1033.5" y="877.5" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10" font-weight="600" fill="#DC2626" text-anchor="middle">prev.R 意见</text>
+  <path d="M 927.8 803.4 Q 1094.0 742.0 1257.4 802.4" fill="none" stroke="#059669" stroke-width="2.0" stroke-dasharray="2.2 3.5" marker-end="url(#arr-self)"/>
+  <rect x="1072.8" y="759.4" width="41.0" height="15.0" rx="4" fill="#FFFFFF" stroke="#059669" stroke-width="0.7"/>
+  <text x="1093.3" y="770.6" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10" font-weight="600" fill="#059669" text-anchor="middle">Mem_C</text>
+  <path d="M 1035.0 810.0 L 1256.0 810.0" fill="none" stroke="#7C3AED" stroke-width="1.6" stroke-dasharray="7 3 2 3" marker-end="url(#arr-view)"/>
+  <rect x="1114.5" y="789.0" width="62.0" height="15.0" rx="4" fill="#FFFFFF" stroke="#7C3AED" stroke-width="0.7"/>
+  <text x="1145.5" y="800.2" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10" font-weight="600" fill="#7C3AED" text-anchor="middle">View 报错</text>
+  <circle cx="300.0" cy="810.0" r="17.0" fill="#F97316" stroke="#FFFFFF" stroke-width="2.4" filter="url(#node-shadow)"/>
+  <text x="300.0" y="815.6" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="14.45" font-weight="700" fill="#FFFFFF" text-anchor="middle">S</text>
+  <text x="300.0" y="840.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.5" font-weight="600" fill="#334155" text-anchor="middle">St1</text>
+  <circle cx="392.0" cy="810.0" r="17.0" fill="#10B981" stroke="#FFFFFF" stroke-width="2.4" filter="url(#node-shadow)"/>
+  <text x="392.0" y="815.6" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="14.45" font-weight="700" fill="#FFFFFF" text-anchor="middle">P</text>
+  <text x="392.0" y="840.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.5" font-weight="600" fill="#334155" text-anchor="middle">St2</text>
+  <circle cx="486.0" cy="810.0" r="17.0" fill="#4F46E5" stroke="#FFFFFF" stroke-width="2.4" filter="url(#node-shadow)"/>
+  <text x="486.0" y="815.6" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="14.45" font-weight="700" fill="#FFFFFF" text-anchor="middle">C</text>
+  <text x="486.0" y="840.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.5" font-weight="600" fill="#334155" text-anchor="middle">St3</text>
+  <circle cx="578.0" cy="810.0" r="17.0" fill="#0284C7" stroke="#FFFFFF" stroke-width="2.4" filter="url(#node-shadow)"/>
+  <text x="578.0" y="815.6" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="14.45" font-weight="700" fill="#FFFFFF" text-anchor="middle">T</text>
+  <text x="578.0" y="840.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.5" font-weight="600" fill="#334155" text-anchor="middle">St4</text>
+  <circle cx="790.0" cy="774.0" r="17.0" fill="#F97316" stroke="#FFFFFF" stroke-width="2.4" filter="url(#node-shadow)"/>
+  <text x="790.0" y="779.6" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="14.45" font-weight="700" fill="#FFFFFF" text-anchor="middle">S</text>
+  <text x="790.0" y="804.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.5" font-weight="600" fill="#334155" text-anchor="middle">St1并行</text>
+  <circle cx="790.0" cy="846.0" r="17.0" fill="#D97706" stroke="#FFFFFF" stroke-width="2.4" filter="url(#node-shadow)"/>
+  <text x="790.0" y="851.6" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="14.45" font-weight="700" fill="#FFFFFF" text-anchor="middle">R</text>
+  <text x="790.0" y="876.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.5" font-weight="600" fill="#334155" text-anchor="middle">St1并行</text>
+  <circle cx="910.0" cy="810.0" r="17.0" fill="#4F46E5" stroke="#FFFFFF" stroke-width="2.4" filter="url(#node-shadow)"/>
+  <text x="910.0" y="815.6" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="14.45" font-weight="700" fill="#FFFFFF" text-anchor="middle">C</text>
+  <text x="910.0" y="840.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.5" font-weight="600" fill="#334155" text-anchor="middle">St2</text>
+  <circle cx="1016.0" cy="810.0" r="17.0" fill="#0284C7" stroke="#FFFFFF" stroke-width="2.4" filter="url(#node-shadow)"/>
+  <text x="1016.0" y="815.6" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="14.45" font-weight="700" fill="#FFFFFF" text-anchor="middle">T</text>
+  <text x="1016.0" y="840.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.5" font-weight="600" fill="#334155" text-anchor="middle">St3</text>
+  <circle cx="1278.0" cy="810.0" r="17.0" fill="#4F46E5" stroke="#FFFFFF" stroke-width="2.4" filter="url(#node-shadow)"/>
+  <text x="1278.0" y="815.6" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="14.45" font-weight="700" fill="#FFFFFF" text-anchor="middle">C</text>
+  <text x="1278.0" y="840.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.5" font-weight="600" fill="#334155" text-anchor="middle">St1</text>
+  <circle cx="1402.0" cy="810.0" r="17.0" fill="#0284C7" stroke="#FFFFFF" stroke-width="2.4" filter="url(#node-shadow)"/>
+  <text x="1402.0" y="815.6" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="14.45" font-weight="700" fill="#FFFFFF" text-anchor="middle">T</text>
+  <text x="1402.0" y="840.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.5" font-weight="600" fill="#334155" text-anchor="middle">St2</text>
+  <rect x="44.0" y="914.0" width="1472.0" height="194.0" rx="10" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.1"/>
+  <rect x="56.0" y="928.0" width="176.0" height="166.0" rx="8" fill="#FFF1F2" stroke="#E11D48" stroke-width="1.4"/>
+  <text x="70.0" y="954.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="15" font-weight="700" fill="#9F1239" text-anchor="start">Hard 困难题</text>
+  <text x="70.0" y="978.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="400" fill="#BE123C" text-anchor="start">• 单轮上限：N_max = 5 人</text>
+  <text x="70.0" y="996.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="400" fill="#BE123C" text-anchor="start">• Verified：1h+</text>
+  <text x="70.0" y="1014.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="400" fill="#BE123C" text-anchor="start">• Gym：≥3 文件或 &gt;50 行</text>
+  <text x="70.0" y="1032.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="400" fill="#BE123C" text-anchor="start">• 特点：T1 即 P+R 并行</text>
+  <text x="70.0" y="1050.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="400" fill="#BE123C" text-anchor="start">  前置把关；T2 遇大回归</text>
+  <text x="70.0" y="1068.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="400" fill="#BE123C" text-anchor="start">  重唤 P 重构方案！</text>
+  <ellipse cx="440.0" cy="1014.0" rx="184.0" ry="78.0" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.5"/>
+  <text x="440.0" y="932.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.5" font-weight="700" fill="#334155" text-anchor="middle">Turn 1 · 5 节点 4 步（P+R 并行护航）</text>
+  <ellipse cx="904.0" cy="1014.0" rx="186.0" ry="78.0" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.5"/>
+  <text x="904.0" y="932.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.5" font-weight="700" fill="#334155" text-anchor="middle">Turn 2 · 5 节点 4 步（S+R 并行 → P 重构）</text>
+  <ellipse cx="1344.0" cy="1014.0" rx="152.0" ry="64.0" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.5"/>
+  <text x="1344.0" y="944.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.5" font-weight="700" fill="#334155" text-anchor="middle">Turn 3 · 3 节点终审冲刺</text>
+  <path d="M 311.7 1007.0 L 369.5 984.1" fill="none" stroke="#1E293B" stroke-width="1.9" marker-end="url(#arr-intra)"/>
+  <path d="M 311.7 1021.0 L 369.5 1043.9" fill="none" stroke="#1E293B" stroke-width="1.9" marker-end="url(#arr-intra)"/>
+  <path d="M 407.8 982.5 L 473.3 1006.4" fill="none" stroke="#1E293B" stroke-width="1.9" marker-end="url(#arr-intra)"/>
+  <path d="M 407.8 1045.5 L 473.3 1021.6" fill="none" stroke="#1E293B" stroke-width="1.9" marker-end="url(#arr-intra)"/>
+  <path d="M 513.0 1014.0 L 560.0 1014.0" fill="none" stroke="#1E293B" stroke-width="1.9" marker-end="url(#arr-intra)"/>
+  <path d="M 781.8 982.5 L 847.3 1006.4" fill="none" stroke="#1E293B" stroke-width="1.9" marker-end="url(#arr-intra)"/>
+  <path d="M 781.8 1045.5 L 847.3 1021.6" fill="none" stroke="#1E293B" stroke-width="1.9" marker-end="url(#arr-intra)"/>
+  <path d="M 887.0 1014.0 L 938.0 1014.0" fill="none" stroke="#1E293B" stroke-width="1.9" marker-end="url(#arr-intra)"/>
+  <path d="M 979.0 1014.0 L 1026.0 1014.0" fill="none" stroke="#1E293B" stroke-width="1.9" marker-end="url(#arr-intra)"/>
+  <path d="M 1263.0 1014.0 L 1322.0 1014.0" fill="none" stroke="#1E293B" stroke-width="1.9" marker-end="url(#arr-intra)"/>
+  <path d="M 1363.0 1014.0 L 1422.0 1014.0" fill="none" stroke="#1E293B" stroke-width="1.9" marker-end="url(#arr-intra)"/>
+  <path d="M 311.5 1006.5 Q 529.0 913.0 742.8 970.3" fill="none" stroke="#059669" stroke-width="2.0" stroke-dasharray="2.2 3.5" marker-end="url(#arr-self)"/>
+  <rect x="465.6" y="934.7" width="41.0" height="15.0" rx="4" fill="#FFFFFF" stroke="#059669" stroke-width="0.7"/>
+  <text x="486.1" y="945.9" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10" font-weight="600" fill="#059669" text-anchor="middle">Mem_S</text>
+  <path d="M 408.8 972.9 Q 629.0 937.0 847.1 1007.3" fill="none" stroke="#059669" stroke-width="2.0" stroke-dasharray="2.2 3.5" marker-end="url(#arr-self)"/>
+  <rect x="636.0" y="949.5" width="41.0" height="15.0" rx="4" fill="#FFFFFF" stroke="#059669" stroke-width="0.7"/>
+  <text x="656.5" y="960.7" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10" font-weight="600" fill="#059669" text-anchor="middle">Mem_P</text>
+  <path d="M 407.9 1058.3 Q 577.0 1118.0 743.3 1059.3" fill="none" stroke="#059669" stroke-width="2.0" stroke-dasharray="2.2 3.5" marker-end="url(#arr-self)"/>
+  <rect x="555.8" y="1082.4" width="41.0" height="15.0" rx="4" fill="#FFFFFF" stroke="#059669" stroke-width="0.7"/>
+  <text x="576.3" y="1093.6" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10" font-weight="600" fill="#059669" text-anchor="middle">Mem_R</text>
+  <path d="M 511.5 1021.4 Q 629.0 1071.0 742.2 1055.1" fill="none" stroke="#DC2626" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#arr-cross)"/>
+  <rect x="588.8" y="1048.6" width="78.2" height="15.0" rx="4" fill="#FFFFFF" stroke="#DC2626" stroke-width="0.7"/>
+  <text x="627.9" y="1059.8" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10" font-weight="600" fill="#DC2626" text-anchor="middle">prev.C diff</text>
+  <path d="M 600.2 1008.6 Q 673.0 987.0 742.2 978.6" fill="none" stroke="#7C3AED" stroke-width="1.6" stroke-dasharray="7 3 2 3" marker-end="url(#arr-view)"/>
+  <rect x="622.6" y="970.3" width="83.0" height="15.0" rx="4" fill="#FFFFFF" stroke="#7C3AED" stroke-width="0.7"/>
+  <text x="664.1" y="981.5" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10" font-weight="600" fill="#7C3AED" text-anchor="middle">View 回归战报</text>
+  <path d="M 600.2 1019.4 Q 673.0 1041.0 742.2 1049.4" fill="none" stroke="#7C3AED" stroke-width="1.6" stroke-dasharray="7 3 2 3" marker-end="url(#arr-view)"/>
+  <path d="M 782.6 1056.1 Q 1004.0 1105.0 1223.4 1021.8" fill="none" stroke="#059669" stroke-width="2.0" stroke-dasharray="2.2 3.5" marker-end="url(#arr-self)"/>
+  <rect x="983.0" y="1066.0" width="41.0" height="15.0" rx="4" fill="#FFFFFF" stroke="#059669" stroke-width="0.7"/>
+  <text x="1003.5" y="1077.2" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10" font-weight="600" fill="#059669" text-anchor="middle">Mem_R</text>
+  <path d="M 885.9 1007.5 Q 1106.0 928.0 1323.3 1006.5" fill="none" stroke="#DC2626" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#arr-cross)"/>
+  <rect x="1062.8" y="953.5" width="84.9" height="15.0" rx="4" fill="#FFFFFF" stroke="#DC2626" stroke-width="0.7"/>
+  <text x="1105.3" y="964.7" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10" font-weight="600" fill="#DC2626" text-anchor="middle">prev.P 新蓝图</text>
+  <path d="M 978.2 1008.6 Q 1102.0 972.0 1222.9 1007.8" fill="none" stroke="#DC2626" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#arr-cross)"/>
+  <rect x="1062.2" y="976.1" width="78.2" height="15.0" rx="4" fill="#FFFFFF" stroke="#DC2626" stroke-width="0.7"/>
+  <text x="1101.3" y="987.3" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10" font-weight="600" fill="#DC2626" text-anchor="middle">prev.C diff</text>
+  <path d="M 1067.0 1014.0 L 1222.0 1014.0" fill="none" stroke="#7C3AED" stroke-width="1.6" stroke-dasharray="7 3 2 3" marker-end="url(#arr-view)"/>
+  <rect x="1113.5" y="993.0" width="62.0" height="15.0" rx="4" fill="#FFFFFF" stroke="#7C3AED" stroke-width="0.7"/>
+  <text x="1144.5" y="1004.2" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10" font-weight="600" fill="#7C3AED" text-anchor="middle">View 报错</text>
+  <circle cx="294.0" cy="1014.0" r="17.0" fill="#F97316" stroke="#FFFFFF" stroke-width="2.4" filter="url(#node-shadow)"/>
+  <text x="294.0" y="1019.6" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="14.45" font-weight="700" fill="#FFFFFF" text-anchor="middle">S</text>
+  <text x="294.0" y="1044.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.5" font-weight="600" fill="#334155" text-anchor="middle">St1</text>
+  <circle cx="390.0" cy="976.0" r="17.0" fill="#10B981" stroke="#FFFFFF" stroke-width="2.4" filter="url(#node-shadow)"/>
+  <text x="390.0" y="981.6" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="14.45" font-weight="700" fill="#FFFFFF" text-anchor="middle">P</text>
+  <text x="390.0" y="1006.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.5" font-weight="600" fill="#334155" text-anchor="middle">St2并行</text>
+  <circle cx="390.0" cy="1052.0" r="17.0" fill="#D97706" stroke="#FFFFFF" stroke-width="2.4" filter="url(#node-shadow)"/>
+  <text x="390.0" y="1057.6" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="14.45" font-weight="700" fill="#FFFFFF" text-anchor="middle">R</text>
+  <text x="390.0" y="1082.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.5" font-weight="600" fill="#334155" text-anchor="middle">St2并行</text>
+  <circle cx="494.0" cy="1014.0" r="17.0" fill="#4F46E5" stroke="#FFFFFF" stroke-width="2.4" filter="url(#node-shadow)"/>
+  <text x="494.0" y="1019.6" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="14.45" font-weight="700" fill="#FFFFFF" text-anchor="middle">C</text>
+  <text x="494.0" y="1044.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.5" font-weight="600" fill="#334155" text-anchor="middle">St3</text>
+  <circle cx="582.0" cy="1014.0" r="17.0" fill="#0284C7" stroke="#FFFFFF" stroke-width="2.4" filter="url(#node-shadow)"/>
+  <text x="582.0" y="1019.6" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="14.45" font-weight="700" fill="#FFFFFF" text-anchor="middle">T</text>
+  <text x="582.0" y="1044.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.5" font-weight="600" fill="#334155" text-anchor="middle">St4</text>
+  <circle cx="764.0" cy="976.0" r="17.0" fill="#F97316" stroke="#FFFFFF" stroke-width="2.4" filter="url(#node-shadow)"/>
+  <text x="764.0" y="981.6" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="14.45" font-weight="700" fill="#FFFFFF" text-anchor="middle">S</text>
+  <text x="764.0" y="1006.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.5" font-weight="600" fill="#334155" text-anchor="middle">St1并行</text>
+  <circle cx="764.0" cy="1052.0" r="17.0" fill="#D97706" stroke="#FFFFFF" stroke-width="2.4" filter="url(#node-shadow)"/>
+  <text x="764.0" y="1057.6" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="14.45" font-weight="700" fill="#FFFFFF" text-anchor="middle">R</text>
+  <text x="764.0" y="1082.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.5" font-weight="600" fill="#334155" text-anchor="middle">St1并行</text>
+  <circle cx="868.0" cy="1014.0" r="17.0" fill="#10B981" stroke="#FFFFFF" stroke-width="2.4" filter="url(#node-shadow)"/>
+  <text x="868.0" y="1019.6" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="14.45" font-weight="700" fill="#FFFFFF" text-anchor="middle">P</text>
+  <text x="868.0" y="1044.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.5" font-weight="600" fill="#334155" text-anchor="middle">St2</text>
+  <circle cx="960.0" cy="1014.0" r="17.0" fill="#4F46E5" stroke="#FFFFFF" stroke-width="2.4" filter="url(#node-shadow)"/>
+  <text x="960.0" y="1019.6" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="14.45" font-weight="700" fill="#FFFFFF" text-anchor="middle">C</text>
+  <text x="960.0" y="1044.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.5" font-weight="600" fill="#334155" text-anchor="middle">St3</text>
+  <circle cx="1048.0" cy="1014.0" r="17.0" fill="#0284C7" stroke="#FFFFFF" stroke-width="2.4" filter="url(#node-shadow)"/>
+  <text x="1048.0" y="1019.6" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="14.45" font-weight="700" fill="#FFFFFF" text-anchor="middle">T</text>
+  <text x="1048.0" y="1044.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.5" font-weight="600" fill="#334155" text-anchor="middle">St4</text>
+  <circle cx="1244.0" cy="1014.0" r="17.0" fill="#D97706" stroke="#FFFFFF" stroke-width="2.4" filter="url(#node-shadow)"/>
+  <text x="1244.0" y="1019.6" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="14.45" font-weight="700" fill="#FFFFFF" text-anchor="middle">R</text>
+  <text x="1244.0" y="1044.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.5" font-weight="600" fill="#334155" text-anchor="middle">St1</text>
+  <circle cx="1344.0" cy="1014.0" r="17.0" fill="#4F46E5" stroke="#FFFFFF" stroke-width="2.4" filter="url(#node-shadow)"/>
+  <text x="1344.0" y="1019.6" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="14.45" font-weight="700" fill="#FFFFFF" text-anchor="middle">C</text>
+  <text x="1344.0" y="1044.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.5" font-weight="600" fill="#334155" text-anchor="middle">St2</text>
+  <circle cx="1444.0" cy="1014.0" r="17.0" fill="#0284C7" stroke="#FFFFFF" stroke-width="2.4" filter="url(#node-shadow)"/>
+  <text x="1444.0" y="1019.6" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="14.45" font-weight="700" fill="#FFFFFF" text-anchor="middle">T</text>
+  <text x="1444.0" y="1044.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.5" font-weight="600" fill="#334155" text-anchor="middle">St3</text>
+</svg>

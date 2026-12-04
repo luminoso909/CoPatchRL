@@ -365,7 +365,8 @@ def render_audit_markdown(audit_samples: Sequence[SFTSample]) -> str:
         ctx = json.loads(sample.visible_context)
         issue = ctx.get("issue", {})
         repo = issue.get("repo", "")
-        summary = str(issue.get("problem_statement", ""))[:260].replace("\n", " ")
+        raw_excerpt = " ".join(str(issue.get("problem_statement", "")).split())[:260]
+        summary = raw_excerpt.replace("```", "'''").replace("~~~", "'''")
         hist = ctx.get("history_views") or []
         prev_status = hist[-1].get("tester_status") if hist else "N/A (Turn 1)"
         n_max = DIFFICULTY_NODE_CAP[sample.difficulty]
@@ -379,9 +380,9 @@ def render_audit_markdown(audit_samples: Sequence[SFTSample]) -> str:
                 f"**上轮状态**: `{prev_status}` | **人工结论**: `[ ] 通过  [ ] 驳回`",
                 f"- **题面摘录**: {summary}...",
                 "",
-                "````text",
+                "~~~~text",
                 sample.target_output,
-                "````",
+                "~~~~",
                 "",
             ]
         )

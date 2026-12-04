@@ -1,8 +1,12 @@
-"""Load a verified local Main model and restrict optimization to its LoRA."""
+"""Load Main Qwen3-1.7B, restrict optimization to LoRA, and export dual B3 artifacts."""
 
+from __future__ import annotations
+
+import copy
+import hashlib
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
 
 import torch
 from peft import LoraConfig, PeftModel, TaskType, get_peft_model
@@ -11,13 +15,21 @@ from torch.optim import Optimizer
 from transformers import (
     AutoConfig,
     AutoModelForCausalLM,
-    AutoModelForImageTextToText,
     AutoTokenizer,
     PreTrainedTokenizerBase,
 )
 
-from copatch_rl.training.assets import verify_assets
 from copatch_rl.training.config import TrainingSettings
+
+
+@dataclass(frozen=True)
+class B3Artifacts:
+    """Dual Wave-2 SFT artifacts: unmerged LoRA (Wave 3 B2/B3 toggle) + merged base (Wave 4 KL)."""
+
+    sft_lora_dir: Path
+    merged_dir: Path
+    lora_digest: str
+    merged_digest: str
 
 
 def attach_main_lora(
@@ -28,7 +40,7 @@ def attach_main_lora(
     alpha: int = 16,
     dropout: float = 0.0,
 ) -> PeftModel:
-    """Freeze the Main base and attach a single causal-LM LoRA adapter."""
+    """Freeze the Main base and attach one causal-LM LoRA adapter (B zeros -> zero init delta)."""
     if isinstance(base_model, PeftModel):
         raise ValueError("Main base must not already have a PEFT adapter")
     if isinstance(target_modules, str) or not target_modules:
@@ -95,36 +107,43 @@ def validate_optimizer(model: PeftModel, optimizer: Optimizer) -> tuple[nn.Param
     return parameters
 
 
-def load_verified_main(
-    assets_config: Path,
+def _parameters_digest(named_params: Sequence[tuple[str, nn.Parameter]]) -> str:
+    hasher = hashlib.sha256()
+    for name, param in sorted(named_params, key=lambda item: item[0]):
+        hasher.update(name.encode("utf-8"))
+        tensor = param.detach().to(device="cpu", dtype=torch.float32).contiguous()
+        hasher.update(tensor.numpy().tobytes())
+    return hasher.hexdigest()
+
+
+def reference_weights_digest(model: PeftModel) -> str:
+    """Hash all frozen base parameters so GRPO can verify pi_ref never mutates."""
+    frozen = [(name, param) for name, param in model.named_parameters() if not param.requires_grad]
+    if not frozen:
+        raise ValueError("Model has no frozen reference parameters")
+    return _parameters_digest(frozen)
+
+
+def load_main(
+    model_path: Path,
     *,
     target_modules: Sequence[str],
-    assets_root: Path | None = None,
     rank: int = 8,
     alpha: int = 16,
     dropout: float = 0.0,
     dtype: torch.dtype | None = None,
-    loader: Literal["causal_lm", "image_text_to_text"] = "causal_lm",
 ) -> tuple[PeftModel, PreTrainedTokenizerBase]:
-    """Verify the configured Qwen 4B assets, then load using built-in local adapters."""
-    loaders = {
-        "causal_lm": AutoModelForCausalLM,
-        "image_text_to_text": AutoModelForImageTextToText,
-    }
-    if loader not in loaders:
-        raise ValueError(f"unsupported Main model loader: {loader!r}")
-
-    registry = verify_assets(assets_config, root=assets_root, asset_ids=("main_qwen",))
-    asset = registry.assets[registry.role_assets["main"]]
+    """Load a local Qwen base checkpoint and attach a fresh Main LoRA adapter."""
+    path = Path(model_path).expanduser().resolve(strict=True)
     local_options = {"local_files_only": True, "trust_remote_code": False}
-    config = AutoConfig.from_pretrained(asset.path, **local_options)
+    config = AutoConfig.from_pretrained(path, **local_options)
     if not config.model_type.startswith("qwen"):
-        raise ValueError(f"verified Main snapshot has non-Qwen config: {config.model_type!r}")
-    tokenizer = AutoTokenizer.from_pretrained(asset.path, **local_options)
+        raise ValueError(f"Main snapshot has non-Qwen config: {config.model_type!r}")
+    tokenizer = AutoTokenizer.from_pretrained(path, **local_options)
     if not tokenizer.chat_template:
-        raise ValueError("verified Main tokenizer has no chat template")
-    base = loaders[loader].from_pretrained(
-        asset.path,
+        raise ValueError("Main tokenizer has no chat template")
+    base = AutoModelForCausalLM.from_pretrained(
+        path,
         config=config,
         dtype=dtype if dtype is not None else "auto",
         use_safetensors=True,
@@ -135,29 +154,128 @@ def load_verified_main(
     ), tokenizer
 
 
-def prepare_training(
+def prepare_sft_training(
     settings: TrainingSettings,
-    stage: Literal["sft", "grpo"],
-    assets_config: Path,
+    base_model_path: Path,
     *,
-    assets_root: Path | None = None,
     device: str = "cpu",
 ) -> tuple[PeftModel, PreTrainedTokenizerBase, Optimizer]:
-    """Prepare a verified Main and its optimizer for one training phase."""
-    if stage not in ("sft", "grpo"):
-        raise ValueError("stage must be sft or grpo")
+    """Initialize B3 SFT training from raw Qwen3-1.7B + fresh Main LoRA."""
     options = settings.model
-    model, tokenizer = load_verified_main(
-        assets_config,
-        assets_root=assets_root,
-        target_modules=options.target_modules,
-        rank=options.rank,
-        alpha=options.alpha,
-        dropout=options.dropout,
-        dtype=getattr(torch, options.dtype),
-        loader=options.loader,
-    )
+    with torch.random.fork_rng(devices=[]):
+        torch.random.default_generator.manual_seed(options.init_seed)
+        model, tokenizer = load_main(
+            base_model_path,
+            target_modules=options.target_modules,
+            rank=options.rank,
+            alpha=options.alpha,
+            dropout=options.dropout,
+            dtype=getattr(torch, options.dtype),
+        )
     model.to(device=device)
-    learning_rate = settings.sft.learning_rate if stage == "sft" else settings.grpo.learning_rate
-    optimizer = torch.optim.AdamW(trainable_main_parameters(model), lr=learning_rate)
+    optimizer = torch.optim.AdamW(trainable_main_parameters(model), lr=settings.sft.learning_rate)
     return model, tokenizer, optimizer
+
+
+def prepare_grpo_from_b3(
+    settings: TrainingSettings,
+    b3_merged_path: Path,
+    *,
+    device: str = "cpu",
+) -> tuple[PeftModel, PreTrainedTokenizerBase, Optimizer]:
+    """Initialize B4 GRPO serially from sealed b3_merged/ + fresh zero-delta LoRA.
+
+    Keeping b3_merged/ as the frozen base lets `with model.disable_adapter():` serve as
+    the frozen reference policy pi_ref (B3) with 0 GB extra VRAM.
+    """
+    options = settings.model
+    with torch.random.fork_rng(devices=[]):
+        torch.random.default_generator.manual_seed(options.init_seed)
+        model, tokenizer = load_main(
+            b3_merged_path,
+            target_modules=options.target_modules,
+            rank=options.rank,
+            alpha=options.alpha,
+            dropout=options.dropout,
+            dtype=getattr(torch, options.dtype),
+        )
+    model.to(device=device)
+    optimizer = torch.optim.AdamW(trainable_main_parameters(model), lr=settings.grpo.learning_rate)
+    return model, tokenizer, optimizer
+
+
+def export_b3_artifacts(
+    model: PeftModel,
+    tokenizer: PreTrainedTokenizerBase | None,
+    output_dir: Path,
+) -> B3Artifacts:
+    """Save both unmerged b3_sft_lora/ (for Wave 3 B2/B3 toggle) and b3_merged/ (for Wave 4 KL)."""
+    trainable = {id(p) for p in trainable_main_parameters(model)}
+    lora_params = [
+        (name, param) for name, param in model.named_parameters() if id(param) in trainable
+    ]
+    lora_digest = _parameters_digest(lora_params)
+
+    output_dir = Path(output_dir).expanduser().resolve()
+    sft_lora_dir = output_dir / "b3_sft_lora"
+    merged_dir = output_dir / "b3_merged"
+    sft_lora_dir.mkdir(parents=True, exist_ok=True)
+    merged_dir.mkdir(parents=True, exist_ok=True)
+
+    model.save_pretrained(sft_lora_dir)
+
+    cloned = copy.deepcopy(model).to(device="cpu")
+    merged = cloned.merge_and_unload()
+    merged_digest = _parameters_digest(list(merged.named_parameters()))
+    merged.save_pretrained(merged_dir, safe_serialization=True)
+    if tokenizer is not None:
+        tokenizer.save_pretrained(merged_dir)
+
+    return B3Artifacts(
+        sft_lora_dir=sft_lora_dir,
+        merged_dir=merged_dir,
+        lora_digest=lora_digest,
+        merged_digest=merged_digest,
+    )
+
+
+def verify_b3_dual_export(
+    base_model_path: Path,
+    artifacts: B3Artifacts,
+    sample_input_ids: Sequence[int],
+    *,
+    dtype: torch.dtype = torch.float32,
+    tolerance: float = 1e-4,
+) -> None:
+    """Verify reload parity: b3_sft_lora(OFF)==B2 and b3_sft_lora(ON)==b3_merged."""
+    if not sample_input_ids:
+        raise ValueError("sample_input_ids must be nonempty")
+    local_options = {"local_files_only": True, "trust_remote_code": False}
+    inputs = torch.tensor([list(sample_input_ids)], dtype=torch.long)
+
+    raw_b2 = AutoModelForCausalLM.from_pretrained(base_model_path, dtype=dtype, **local_options)
+    raw_b2.eval()
+    with torch.no_grad():
+        logits_b2 = raw_b2(input_ids=inputs, use_cache=False).logits.float()
+
+    base_for_lora = AutoModelForCausalLM.from_pretrained(
+        base_model_path, dtype=dtype, **local_options
+    )
+    peft_b3 = PeftModel.from_pretrained(base_for_lora, artifacts.sft_lora_dir, is_trainable=False)
+    peft_b3.eval()
+    with torch.no_grad():
+        with peft_b3.disable_adapter():
+            logits_b2_toggled = peft_b3(input_ids=inputs, use_cache=False).logits.float()
+        logits_b3_lora = peft_b3(input_ids=inputs, use_cache=False).logits.float()
+
+    merged_b3 = AutoModelForCausalLM.from_pretrained(
+        artifacts.merged_dir, dtype=dtype, **local_options
+    )
+    merged_b3.eval()
+    with torch.no_grad():
+        logits_b3_merged = merged_b3(input_ids=inputs, use_cache=False).logits.float()
+
+    if not torch.allclose(logits_b2, logits_b2_toggled, rtol=0.0, atol=tolerance):
+        raise RuntimeError("Unmerged b3_sft_lora with disable_adapter() does not match raw B2 base")
+    if not torch.allclose(logits_b3_lora, logits_b3_merged, rtol=0.0, atol=tolerance):
+        raise RuntimeError("Merged b3_merged logits diverge from unmerged b3_sft_lora logits")

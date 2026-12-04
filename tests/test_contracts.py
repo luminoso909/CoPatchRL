@@ -5,128 +5,181 @@ from pydantic import ValidationError
 
 from copatch_rl.contracts import (
     CONTRACT_VERSION,
-    Action,
+    Difficulty,
     EpisodeRecord,
     ErrorCode,
+    ExperimentGroup,
     GraderResult,
     MainGeneration,
-    Message,
-    ModelClient,
-    Observation,
+    PatchArtifact,
     PublicTaskSpec,
     Role,
-    RunConfig,
+    SFTSample,
     TaskSpec,
-    ToolName,
-    TraceContext,
+    TesterStatus,
+    TopologyErrorType,
+    TurnOutcome,
 )
 
 
-def test_task_public_view_excludes_host_fields(bootstrap_cases: dict[str, Any]) -> None:
-    task = TaskSpec.model_validate(bootstrap_cases["task"])
+def _sample_task() -> TaskSpec:
+    return TaskSpec(
+        instance_id="pandas-dev__pandas-12345",
+        repo="pandas-dev/pandas",
+        base_commit="abc123def456",
+        problem_statement="Fix DataFrame.merge edge case with empty index.",
+        split="train",
+        source="swe_gym",
+        image_tag="xingyaoww/sweb.eval.x86_64.pandas-12345:latest",
+        difficulty=Difficulty.MEDIUM,
+        difficulty_basis="patch_size",
+        reference_patch="diff --git a/a.py b/a.py\n",
+        fail_to_pass=("tests/test_merge.py::test_empty_index",),
+        pass_to_pass=("tests/test_merge.py::test_basic",),
+    )
+
+
+def test_task_public_view_excludes_all_host_and_secret_fields() -> None:
+    task = _sample_task()
     view = task.public_view()
 
     assert task.schema_version == CONTRACT_VERSION
     assert type(view) is PublicTaskSpec
-    assert set(view.model_dump()) == {
-        "task_id",
-        "description",
-        "entrypoint",
-        "allowed_files",
-        "public_suite_id",
-        "budget",
-    }
-    assert task.private_suite_id not in view.model_dump_json()
-    assert task.initial_snapshot not in view.model_dump_json()
-    assert task.private_suite_id not in repr(task)
-    assert view.budget == task.budget
-    assert view.budget is not task.budget
+    assert set(view.model_dump()) == {"instance_id", "repo", "base_commit", "problem_statement"}
+    dumped = view.model_dump_json()
+    for secret in ("medium", "patch_size", "diff --git", "test_empty_index", "test_basic"):
+        assert secret not in dumped
+        assert secret not in repr(task)
     with pytest.raises(ValidationError):
         PublicTaskSpec.model_validate(task)
 
 
-def test_fake_model_client_produces_legal_action_and_observation(
-    bootstrap_cases: dict[str, Any], fake_model_client: ModelClient
-) -> None:
-    task = TaskSpec.model_validate(bootstrap_cases["task"]).public_view()
-    config = RunConfig(mode="local", policy_version="mock-v1", seed=42)
-    trace = TraceContext(
-        episode_id="ep-1", session_id="main-1", main_step=0, policy_version=config.policy_version
+def test_grader_result_handles_empty_pass_to_pass_and_rejects_inconsistent_receipts() -> None:
+    empty_p2p = GraderResult(
+        instance_id="repo__1",
+        base_commit="abc",
+        patch_sha256="deadbeef",
+        status="GRADED",
+        f2p_passed=2,
+        f2p_total=2,
+        p2p_passed=0,
+        p2p_total=0,
+        no_regression_tests=True,
+        resolved=True,
     )
-    response = fake_model_client.generate(
-        Role.MAIN,
-        [Message(role="user", content=task.model_dump_json())],
-        [ToolName.READ_FILE],
-        config,
-        trace,
-    )
-    observation = Observation.model_validate(bootstrap_cases["observation"])
+    assert empty_p2p.resolved and empty_p2p.no_regression_tests
 
-    assert response.action == Action(
-        tool_name=ToolName.READ_FILE, arguments={"path": "solution.py"}, main_step=0
-    )
-    assert Action.argument_schema(ToolName.READ_FILE)["required"] == ["path"]
-    assert response.requested_model == response.returned_model == "mock"
-    assert response.main_generation is None
-    assert observation.status == "ok"
-    assert observation.remaining_steps == task.budget.max_main_steps - 1
-    assert observation.data["path"] == response.action.arguments["path"]
+    # Must flag no_regression_tests=True when p2p_total == 0
+    with pytest.raises(ValidationError, match="no_regression_tests"):
+        GraderResult.model_validate({**empty_p2p.model_dump(), "no_regression_tests": False})
 
-
-@pytest.mark.parametrize(("main_step", "message"), [(1, "Field required"), (2, "run_shell")])
-def test_fake_model_client_rejects_malformed_and_unknown_tools(
-    fake_model_client: ModelClient, main_step: int, message: str
-) -> None:
-    config = RunConfig(mode="local", policy_version="mock-v1", seed=42)
-    trace = TraceContext(
-        episode_id="ep-1",
-        session_id="main-1",
-        main_step=main_step,
-        policy_version=config.policy_version,
-    )
-    with pytest.raises(ValidationError, match=message):
-        fake_model_client.generate(Role.MAIN, [], [ToolName.READ_FILE], config, trace)
-
-
-@pytest.mark.parametrize("error_code", [None, ErrorCode.SUBMITTED])
-def test_error_observation_requires_a_failure_code(error_code: ErrorCode | None) -> None:
-    with pytest.raises(ValidationError):
-        Observation(
-            status="error",
-            summary="",
-            code_hash="fixture-hash",
-            remaining_steps=0,
-            elapsed_ms=0,
-            error_code=error_code,
+    # Fault status must never carry test counts or resolved=True
+    with pytest.raises(ValidationError, match="must not include test counts"):
+        GraderResult(
+            instance_id="repo__1",
+            base_commit="abc",
+            patch_sha256="deadbeef",
+            status="DELIVERY_FAULT",
+            f2p_passed=0,
+            f2p_total=1,
+            p2p_passed=0,
+            p2p_total=0,
+        )
+    with pytest.raises(ValidationError, match="cannot be resolved"):
+        GraderResult(
+            instance_id="repo__1",
+            base_commit="abc",
+            patch_sha256="deadbeef",
+            status="EMPTY_PATCH",
+            resolved=True,
         )
 
 
-def test_submission_and_grading_are_separate() -> None:
+def test_turn_outcome_and_episode_identity_contracts() -> None:
+    with pytest.raises(ValidationError, match="early stopping requires"):
+        TurnOutcome(
+            turn=1,
+            yaml_parsed=True,
+            dag_valid=True,
+            num_nodes=3,
+            num_edges=2,
+            num_steps=3,
+            roles=(Role.SEARCHER, Role.CODER, Role.TESTER),
+            tester_status=TesterStatus.REGRESSION_FAILED,
+            early_stopped=True,
+        )
+
+    with pytest.raises(ValidationError, match="error_type"):
+        TurnOutcome(turn=1, yaml_parsed=False, dag_valid=False, error_type=TopologyErrorType.NONE)
+
+    patch = PatchArtifact(
+        instance_id="repo__1",
+        base_commit="abc",
+        patch_text="diff --git a/x.py b/x.py\n",
+        patch_sha256="hash1",
+        is_empty=False,
+        changed_files=("x.py",),
+        apply_verified=True,
+    )
     grade = GraderResult(
-        task_id="fixture", submitted_snapshot_id="snapshot", status=ErrorCode.TEST_FAILED
+        instance_id="repo__1",
+        base_commit="abc",
+        patch_sha256="hash1",
+        status="GRADED",
+        f2p_passed=1,
+        f2p_total=2,
+        p2p_passed=3,
+        p2p_total=3,
+        resolved=False,
     )
     episode = EpisodeRecord(
-        task_id="fixture",
+        instance_id="repo__1",
         run_id="run-1",
         episode_id="ep-1",
-        root_session_id="main-1",
-        policy_version="mock-v1",
-        final_snapshot_id="snapshot",
-        ended_by=ErrorCode.SUBMITTED,
+        root_session_id="ep-1-main",
+        experiment_group=ExperimentGroup.B4,
+        policy_version="b4-v1",
+        base_commit="abc",
+        ended_by=ErrorCode.MAX_TURNS_REACHED,
+        patch=patch,
         grade=grade,
-        reward=0.0,
     )
-
-    assert episode.ended_by == ErrorCode.SUBMITTED
     assert episode.grade is not None
-    assert episode.grade.status == ErrorCode.TEST_FAILED
-    with pytest.raises(ValidationError):
-        GraderResult.model_validate({**grade.model_dump(), "status": ErrorCode.SUBMITTED})
 
-    mismatched = episode.model_dump()
-    mismatched["final_snapshot_id"] = "another-snapshot"
+    bad_grade = grade.model_copy(update={"patch_sha256": "wrong-hash"})
     with pytest.raises(ValidationError, match="grade must match"):
-        EpisodeRecord.model_validate(mismatched)
+        EpisodeRecord.model_validate({**episode.model_dump(), "grade": bad_grade.model_dump()})
+
+
+def test_sft_sample_enforces_not_executed_for_synthetic() -> None:
+    synthetic = SFTSample(
+        source="synthetic",
+        instance_id="repo__2",
+        episode_id="syn-1",
+        turn=1,
+        visible_context="issue card",
+        target_output="diagnosis: ok\n```yaml\nsteps: []\n```",
+        difficulty=Difficulty.EASY,
+        score_status="not_executed",
+        grade=None,
+    )
+    assert synthetic.grade is None
+
+    with pytest.raises(ValidationError, match="not_executed"):
+        SFTSample.model_validate({**synthetic.model_dump(), "score_status": "graded"})
+
+    with pytest.raises(ValidationError, match="official grade receipt"):
+        SFTSample(
+            source="real_run",
+            instance_id="repo__2",
+            episode_id="real-1",
+            turn=1,
+            visible_context="issue card",
+            target_output="diagnosis: ok\n```yaml\nsteps: []\n```",
+            difficulty=Difficulty.EASY,
+            score_status="graded",
+            grade=None,
+        )
 
 
 @pytest.mark.parametrize(
@@ -141,12 +194,12 @@ def test_main_generation_rejects_invalid_sampling_data(
     changes: dict[str, Any], message: str
 ) -> None:
     generation = MainGeneration(
-        main_step=0,
+        turn=1,
         input_ids=(1,),
         generated_ids=(2, 3),
         old_logprobs=(-1.0, -1.0),
         loss_mask=(True, False),
-        generation_params={"temperature": 0.7},
+        generation_params={"temperature": 1.0, "top_p": 1.0, "top_k": 0},
     )
     with pytest.raises(ValidationError, match=message):
         MainGeneration.model_validate({**generation.model_dump(), **changes})

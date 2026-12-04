@@ -1,13 +1,13 @@
 [project]
 name = "copatch-rl"
-version = "0.1.0"
-description = "A coding-agent harness and Main-only orchestration research project"
+version = "0.2.0"
+description = "Dynamic layered-DAG multi-agent reinforcement learning for repository patch generation"
 readme = "README.md"
 requires-python = ">=3.11,<3.12"
-dependencies = ["pydantic>=2.10,<3"]
+dependencies = ["pydantic>=2.10,<3", "pyyaml>=6.0,<7"]
 
 [project.scripts]
-copatch = "copatch_rl.training.assets:copatch_main"
+copatch = "copatch_rl.cli:main"
 
 [build-system]
 requires = ["setuptools==84.2.1"]

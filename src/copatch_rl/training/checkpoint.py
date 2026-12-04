@@ -1,5 +1,7 @@
 """Persist Main LoRA training state at complete optimizer-update boundaries."""
 
+from __future__ import annotations
+
 import os
 import pickle
 import random
@@ -16,9 +18,13 @@ from torch import Tensor, nn
 from torch.optim import Optimizer
 from torch.optim.lr_scheduler import LRScheduler
 
-from copatch_rl.training.model_setup import trainable_main_parameters, validate_optimizer
+from copatch_rl.training.model_setup import (
+    reference_weights_digest,
+    trainable_main_parameters,
+    validate_optimizer,
+)
 
-_CHECKPOINT_VERSION = 1
+_CHECKPOINT_VERSION = 2
 
 
 class CheckpointError(RuntimeError):
@@ -128,11 +134,7 @@ def save_checkpoint(
     state: CheckpointState,
     scheduler: LRScheduler | None = None,
 ) -> None:
-    """Atomically write a trusted local checkpoint at a complete update boundary.
-
-    Include the base repository/revision and weight, tokenizer, template, LoRA,
-    dataset, prompt and training configuration fingerprints in `identity`.
-    """
+    """Atomically write a trusted local checkpoint including frozen pi_ref digest."""
     checkpoint_identity = _checked_identity(identity)
     parameters, groups = _adapter_layout(model, optimizer)
     if scheduler is not None and scheduler.optimizer is not optimizer:
@@ -140,6 +142,7 @@ def save_checkpoint(
     payload = {
         "schema_version": _CHECKPOINT_VERSION,
         "identity": checkpoint_identity,
+        "reference_digest": reference_weights_digest(model),
         "progress": state.model_dump(mode="json"),
         "adapter": _adapter_snapshot(parameters),
         "optimizer_type": _implementation(optimizer),
@@ -208,10 +211,12 @@ def load_main_adapter(
     *,
     identity: Mapping[str, str],
 ) -> None:
-    """Start GRPO from the verified SFT adapter while keeping a fresh optimizer."""
+    """Restore only Main LoRA weights into a matching frozen base, keeping a fresh optimizer."""
     payload = _read_checkpoint(path)
     if payload.get("identity") != _checked_identity(identity):
         raise CheckpointError("checkpoint identity does not match the source run")
+    if payload.get("reference_digest") != reference_weights_digest(model):
+        raise CheckpointError("frozen reference base weights do not match checkpoint")
     trainable = {id(parameter) for parameter in trainable_main_parameters(model)}
     parameters = {
         name: parameter
@@ -235,11 +240,13 @@ def load_checkpoint(
     identity: Mapping[str, str],
     scheduler: LRScheduler | None = None,
 ) -> CheckpointState:
-    """Resume using the same model identity, LoRA layout, optimizer and RNG devices."""
+    """Resume training using the exact model identity, frozen pi_ref, LoRA, optimizer, and RNG."""
     checkpoint_identity = _checked_identity(identity)
     payload = _read_checkpoint(path)
     if payload.get("identity") != checkpoint_identity:
         raise CheckpointError("checkpoint identity does not match the current run")
+    if payload.get("reference_digest") != reference_weights_digest(model):
+        raise CheckpointError("frozen reference base weights do not match checkpoint")
     parameters, groups = _adapter_layout(model, optimizer)
     adapter = _checked_adapter(payload, parameters)
 

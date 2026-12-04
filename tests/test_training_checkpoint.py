@@ -20,20 +20,21 @@ from copatch_rl.training.model_setup import (  # noqa: E402
     trainable_main_parameters,
 )
 
-IDENTITY = {"base_model": "mock/tiny", "base_revision": "r1", "tokenizer_hash": "tiny-fixture"}
+IDENTITY = {"base_model": "mock/b3_merged", "base_revision": "r1", "tokenizer_hash": "tiny-fixture"}
 
 
-def tiny_main(rank: int = 2) -> peft.PeftModel:
+def tiny_main(rank: int = 2, seed: int = 347) -> peft.PeftModel:
     with torch.random.fork_rng(devices=[]):
-        torch.random.default_generator.manual_seed(347)
-        base = transformers.Qwen2ForCausalLM(
-            transformers.Qwen2Config(
+        torch.random.default_generator.manual_seed(seed)
+        base = transformers.Qwen3ForCausalLM(
+            transformers.Qwen3Config(
                 vocab_size=24,
                 hidden_size=16,
                 intermediate_size=32,
                 num_hidden_layers=1,
                 num_attention_heads=2,
                 num_key_value_heads=2,
+                head_dim=8,
                 max_position_embeddings=32,
                 pad_token_id=0,
                 bos_token_id=1,
@@ -77,6 +78,9 @@ def test_resume_reproduces_next_update(tmp_path: Path) -> None:
             name for name, param in model.named_parameters() if param.requires_grad
         }
         assert len(payload["adapter"]) == 2
+        assert (
+            isinstance(payload["reference_digest"], str) and len(payload["reference_digest"]) == 64
+        )
 
         expected_loss = update(model, optimizer, scheduler)
         expected_rate = scheduler.get_last_lr()
@@ -108,7 +112,9 @@ def test_resume_reproduces_next_update(tmp_path: Path) -> None:
         torch.set_rng_state(torch_rng)
 
 
-def test_resume_rejects_wrong_identity_shape_and_optimizer_order(tmp_path: Path) -> None:
+def test_resume_rejects_wrong_identity_reference_digest_shape_and_optimizer_order(
+    tmp_path: Path,
+) -> None:
     source = tiny_main()
     parameters = trainable_main_parameters(source)
     optimizer = torch.optim.AdamW(parameters)
@@ -119,6 +125,11 @@ def test_resume_rejects_wrong_identity_shape_and_optimizer_order(tmp_path: Path)
     different_identity = {**IDENTITY, "base_revision": "r2"}
     with pytest.raises(CheckpointError, match="identity"):
         load_checkpoint(path, source, optimizer, identity=different_identity)
+
+    different_base = tiny_main(seed=999)
+    diff_base_opt = torch.optim.AdamW(trainable_main_parameters(different_base))
+    with pytest.raises(CheckpointError, match="reference base weights"):
+        load_checkpoint(path, different_base, diff_base_opt, identity=IDENTITY)
 
     other_rank = tiny_main(rank=1)
     other_optimizer = torch.optim.AdamW(trainable_main_parameters(other_rank))
@@ -184,12 +195,12 @@ def test_failed_load_restores_optimizer_and_scheduler(
     assert scheduler.last_epoch == 4
 
 
-def test_grpo_initializes_from_sft_with_a_fresh_optimizer(tmp_path: Path) -> None:
+def test_load_main_adapter_restores_lora_with_fresh_optimizer(tmp_path: Path) -> None:
     source = tiny_main()
     optimizer = torch.optim.AdamW(trainable_main_parameters(source), lr=0.04)
     scheduler = torch.optim.lr_scheduler.StepLR(optimizer, step_size=1)
     update(source, optimizer, scheduler)
-    path = tmp_path / "sft.pt"
+    path = tmp_path / "grpo_adapter.pt"
     save_checkpoint(
         path,
         source,

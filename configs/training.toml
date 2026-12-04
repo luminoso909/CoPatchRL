@@ -1,0 +1,42 @@
+# CoPatch-RL v3: Main (Qwen3-1.7B + LoRA) serial SFT -> GRPO training & harness config.
+[model]
+base_model = "Qwen3-1.7B"
+target_modules = ["q_proj", "k_proj", "v_proj", "o_proj"]
+init_seed = 42
+rank = 8
+alpha = 16
+dropout = 0.0
+dtype = "bfloat16"
+
+[sft]
+learning_rate = 0.0001
+real_run_weight = 1.0
+synthetic_weight = 1.0
+epochs = 3
+
+[grpo]
+learning_rate = 0.000003
+group_size = 4
+max_infra_retries = 1
+clip_epsilon = 0.2
+kl_beta = 0.04
+completion_budget = 2048
+temperature = 1.0
+top_p = 1.0
+top_k = 0
+enable_thinking = false
+on_policy_tolerance = 0.001
+dev_eval_every_updates = 20
+
+[harness]
+max_turns = 3
+task_token_budget = 32768
+task_timeout_s = 600
+sub_temperature = 0.0
+
+[harness.inner_step_limits]
+searcher = 5
+planner = 3
+coder = 6
+reviewer = 4
+tester = 4

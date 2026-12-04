@@ -25,6 +25,17 @@ from copatch_rl.contracts import (
     TesterStatus,
 )
 from copatch_rl.execution.project import RepoWorkspace
+from copatch_rl.manifest import (
+    DEFAULT_SWE_GYM_REPOS,
+    DatasetSourceRecord,
+    FrozenManifest,
+    build_stage0_manifest,
+    materialize_from_manifest,
+    read_jsonl,
+    verify_frozen_manifest,
+    verify_public_jsonl_no_leakage,
+    write_prepared_artifacts,
+)
 from copatch_rl.models.project import CompatibleAPI, DeepSeek, LocalQwen, VLLMClient
 from copatch_rl.training.config import HarnessSettings
 from copatch_rl.training.sft import filter_sft_samples
@@ -279,6 +290,78 @@ def _cmd_summarize(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_build_manifest(args: argparse.Namespace) -> int:
+    raw_dir: Path = args.raw_dir
+    sources_raw = json.loads((raw_dir / "sources.json").read_text(encoding="utf-8"))
+    sources = [DatasetSourceRecord.model_validate(item) for item in sources_raw]
+    repos = tuple(args.repos) if args.repos else DEFAULT_SWE_GYM_REPOS
+    manifest, public_tasks, grader_tasks, grader_extras = build_stage0_manifest(
+        swe_gym_rows=read_jsonl(raw_dir / "swe_gym.jsonl"),
+        swe_gym_lite_rows=read_jsonl(raw_dir / "swe_gym_lite.jsonl"),
+        swe_bench_verified_rows=read_jsonl(raw_dir / "swe_bench_verified.jsonl"),
+        sources=sources,
+        selected_swe_gym_repos=repos,
+        seed=args.seed,
+    )
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(manifest.model_dump_json(indent=2) + "\n", encoding="utf-8")
+    digests = write_prepared_artifacts(
+        manifest,
+        public_tasks,
+        grader_tasks,
+        grader_extras,
+        prepared_dir=args.prepared_dir,
+        grader_dir=args.grader_dir,
+    )
+    summary = verify_frozen_manifest(manifest)
+    print(
+        json.dumps(
+            {
+                "manifest": str(args.output),
+                "summary": summary,
+                "prepared_digests": digests,
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
+    return 0
+
+
+def _cmd_materialize_manifest(args: argparse.Namespace) -> int:
+    manifest = FrozenManifest.model_validate_json(args.manifest.read_text(encoding="utf-8"))
+    raw_dir: Path = args.raw_dir
+    public_tasks, grader_tasks, grader_extras = materialize_from_manifest(
+        manifest,
+        swe_gym_rows=read_jsonl(raw_dir / "swe_gym.jsonl"),
+        swe_bench_verified_rows=read_jsonl(raw_dir / "swe_bench_verified.jsonl"),
+    )
+    digests = write_prepared_artifacts(
+        manifest,
+        public_tasks,
+        grader_tasks,
+        grader_extras,
+        prepared_dir=args.prepared_dir,
+        grader_dir=args.grader_dir,
+    )
+    print(json.dumps({"materialized": len(public_tasks), "digests": digests}, indent=2))
+    return 0
+
+
+def _cmd_verify_manifest(args: argparse.Namespace) -> int:
+    manifest = FrozenManifest.model_validate_json(args.manifest.read_text(encoding="utf-8"))
+    summary = verify_frozen_manifest(manifest)
+    public_checked: dict[str, int] = {}
+    if args.prepared_dir is not None:
+        for path in sorted(args.prepared_dir.glob("public_*.jsonl")):
+            public_checked[path.name] = verify_public_jsonl_no_leakage(path)
+    out: dict[str, object] = {"summary": summary}
+    if public_checked:
+        out["public_jsonl_verified"] = public_checked
+    print(json.dumps(out, ensure_ascii=False, indent=2))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="copatch",
@@ -328,6 +411,30 @@ def build_parser() -> argparse.ArgumentParser:
 
     sum_p = subparsers.add_parser("summarize", help="Summarize episode metrics from JSONL.")
     sum_p.add_argument("--episodes", type=Path, required=True, help="EpisodeRecord JSONL file.")
+
+    build_p = subparsers.add_parser(
+        "build-manifest",
+        help="Build and freeze the Stage 0 250-task manifest and split public/private views.",
+    )
+    build_p.add_argument("--raw-dir", type=Path, default=Path("datasets/raw"))
+    build_p.add_argument("--output", type=Path, default=Path("manifests/stage0_manifest.json"))
+    build_p.add_argument("--prepared-dir", type=Path, default=Path("datasets/prepared"))
+    build_p.add_argument("--grader-dir", type=Path, default=Path("grader_assets"))
+    build_p.add_argument("--repos", nargs="+", help="5-6 SWE-Gym repos to include.")
+    build_p.add_argument("--seed", type=int, default=20260401)
+
+    mat_p = subparsers.add_parser(
+        "materialize-manifest",
+        help="Materialize public and host-only JSONL files from a frozen Stage 0 manifest.",
+    )
+    mat_p.add_argument("--manifest", type=Path, default=Path("manifests/stage0_manifest.json"))
+    mat_p.add_argument("--raw-dir", type=Path, default=Path("datasets/raw"))
+    mat_p.add_argument("--prepared-dir", type=Path, default=Path("datasets/prepared"))
+    mat_p.add_argument("--grader-dir", type=Path, default=Path("grader_assets"))
+
+    ver_p = subparsers.add_parser("verify-manifest", help="Verify a frozen Stage 0 manifest.")
+    ver_p.add_argument("--manifest", type=Path, default=Path("manifests/stage0_manifest.json"))
+    ver_p.add_argument("--prepared-dir", type=Path, help="Optional prepared dir to check leakage.")
     return parser
 
 
@@ -341,6 +448,12 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_filter_sft(args)
         if args.command == "summarize":
             return _cmd_summarize(args)
+        if args.command == "build-manifest":
+            return _cmd_build_manifest(args)
+        if args.command == "materialize-manifest":
+            return _cmd_materialize_manifest(args)
+        if args.command == "verify-manifest":
+            return _cmd_verify_manifest(args)
         parser.error(f"Unknown command: {args.command}")
     except (OSError, RuntimeError, ValueError) as exc:
         print(f"copatch: {exc}", file=sys.stderr)

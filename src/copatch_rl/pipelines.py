@@ -518,8 +518,11 @@ def run_batch_evaluation(
     adapter_enabled_override: bool | None = None,
     main_weights_sha256: str | None = None,
     on_after_episode_persisted: Callable[[EpisodeRecord], None] | None = None,
+    only_instance_id: str | None = None,
 ) -> dict[str, object]:
-    """Run B0-B4 evaluation or Wave-1 teacher collection with strict resume identity checks."""
+    """Optionally run one task while keeping the full list for resume identity and reporting."""
+    if only_instance_id is not None and not any(t.instance_id == only_instance_id for t in tasks):
+        raise ValueError(f"Unknown instance_id in task list: {only_instance_id}")
     output_dir = Path(output_dir).expanduser().resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
     episodes_path = output_dir / "episodes.jsonl"
@@ -592,6 +595,8 @@ def run_batch_evaluation(
     }
 
     for idx, task in enumerate(tasks, 1):
+        if only_instance_id is not None and task.instance_id != only_instance_id:
+            continue
         prev = existing.get(task.instance_id)
         if prev is not None:
             is_fault = prev.ended_by in (ErrorCode.INFRA_ERROR, ErrorCode.DELIVERY_FAULT) or (

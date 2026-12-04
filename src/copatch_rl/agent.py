@@ -134,6 +134,8 @@ class SubAgentOutput:
 class EpisodeRunResult:
     episode: EpisodeRecord
     main_generations: tuple[MainGeneration, ...]
+    main_contexts: tuple[str, ...] = ()
+    prior_roles_by_turn: tuple[tuple[Role, ...], ...] = ()
 
 
 def json_object(text: str) -> dict[str, object]:
@@ -640,6 +642,8 @@ def run_episode(
     memory = EpisodeMemory()
     turn_outcomes: list[TurnOutcome] = []
     main_generations: list[MainGeneration] = []
+    main_contexts: list[str] = []
+    prior_roles_by_turn: list[tuple[Role, ...]] = []
     ended_by = ErrorCode.MAX_TURNS_REACHED
 
     model_revisions: dict[Role, str] = {
@@ -658,6 +662,7 @@ def run_episode(
             prior_roles = memory.prior_roles()
 
             if not uses_main:
+                main_context = ""
                 dag = fixed_dag_for_group(config.experiment_group, turn, prior_roles)
                 raw_output = format_dag_output(dag)
                 validation = parse_and_validate_dag(raw_output, turn=turn, prior_roles=prior_roles)
@@ -696,6 +701,8 @@ def run_episode(
                     )
                     raw_output = reply.text
                 validation = parse_and_validate_dag(raw_output, turn=turn, prior_roles=prior_roles)
+            main_contexts.append(main_context)
+            prior_roles_by_turn.append(tuple(sorted(prior_roles, key=lambda r: r.value)))
 
             journal.add(
                 "dag_validation",
@@ -860,4 +867,9 @@ def run_episode(
         completion_tokens=journal.completion_tokens,
         elapsed_s=journal.elapsed_s,
     )
-    return EpisodeRunResult(episode=episode, main_generations=tuple(main_generations))
+    return EpisodeRunResult(
+        episode=episode,
+        main_generations=tuple(main_generations),
+        main_contexts=tuple(main_contexts),
+        prior_roles_by_turn=tuple(prior_roles_by_turn),
+    )

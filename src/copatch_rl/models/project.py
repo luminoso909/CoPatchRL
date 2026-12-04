@@ -49,6 +49,16 @@ def _messages(system: str, user: str) -> list[dict[str, str]]:
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
+def format_chat_prompt(tokenizer: object, system: str, user: str) -> str:
+    """Format a system+user prompt with Qwen3 thinking explicitly disabled."""
+    return tokenizer.apply_chat_template(  # type: ignore[attr-defined]
+        _messages(system, user),
+        tokenize=False,
+        add_generation_prompt=True,
+        enable_thinking=False,
+    )
+
+
 class LocalQwen:
     """Native PyTorch Qwen3-1.7B Main client with optional LoRA toggle and GRPO sampling."""
 
@@ -100,6 +110,31 @@ class LocalQwen:
             model = PeftModel.from_pretrained(model, self.adapter_path, is_trainable=False)
         self.model = model.to(self.device).eval().requires_grad_(False)
 
+    @classmethod
+    def from_loaded(
+        cls,
+        model: object,
+        tokenizer: object,
+        *,
+        name: str,
+        adapter_enabled: bool = True,
+        has_adapter: bool = True,
+    ) -> LocalQwen:
+        """Wrap an already-loaded (possibly trainable) model with zero extra VRAM copy."""
+        instance = cls.__new__(cls)
+        instance.model = model
+        instance.tokenizer = tokenizer
+        if getattr(instance.tokenizer, "padding_side", None) != "left":
+            instance.tokenizer.padding_side = "left"
+        if getattr(instance.tokenizer, "pad_token_id", None) is None:
+            instance.tokenizer.pad_token = instance.tokenizer.eos_token
+        instance.device = model.get_input_embeddings().weight.device  # type: ignore[attr-defined]
+        instance.base_path = Path(name)
+        instance.adapter_path = Path(name) if has_adapter else None
+        instance.name = name
+        instance._adapter_enabled = bool(adapter_enabled and has_adapter)
+        return instance
+
     def set_adapter_enabled(self, enabled: bool) -> None:
         """Hot-toggle unmerged b3_sft_lora for Wave 3 B2 (False) vs B3 (True) evaluation."""
         if self.adapter_path is None:
@@ -109,12 +144,7 @@ class LocalQwen:
         self._adapter_enabled = bool(enabled)
 
     def _format_prompt(self, system: str, user: str) -> str:
-        return self.tokenizer.apply_chat_template(
-            _messages(system, user),
-            tokenize=False,
-            add_generation_prompt=True,
-            enable_thinking=False,
-        )
+        return format_chat_prompt(self.tokenizer, system, user)
 
     def _stop_token_ids(self) -> set[int]:
         stop_ids = getattr(self.model.generation_config, "eos_token_id", None)
@@ -153,17 +183,22 @@ class LocalQwen:
             if (self.adapter_path is not None and not self._adapter_enabled)
             else contextlib.nullcontext()
         )
-        with torch.inference_mode(), ctx:
-            sequences = self.model.generate(
-                **batch,
-                max_new_tokens=max_tokens,
-                do_sample=False,
-                temperature=None,
-                top_p=None,
-                top_k=None,
-                use_cache=True,
-                pad_token_id=self.tokenizer.pad_token_id,
-            )
+        was_training = self.model.training
+        self.model.eval()
+        try:
+            with torch.inference_mode(), ctx:
+                sequences = self.model.generate(
+                    **batch,
+                    max_new_tokens=max_tokens,
+                    do_sample=False,
+                    temperature=None,
+                    top_p=None,
+                    top_k=None,
+                    use_cache=True,
+                    pad_token_id=self.tokenizer.pad_token_id,
+                )
+        finally:
+            self.model.train(was_training)
         stops = self._stop_token_ids()
         replies = []
         active_name = self.name if self._adapter_enabled else str(self.base_path)
@@ -216,19 +251,24 @@ class LocalQwen:
             else contextlib.nullcontext()
         )
 
-        with torch.inference_mode(), ctx:
-            for _ in range(max_tokens):
-                logits = self.model(input_ids=sequence, use_cache=False).logits[0, -1].float()
-                logprobs = torch.log_softmax(logits / temperature, dim=-1)
-                probs = logprobs.exp()
-                if rng is not None:
-                    probs = probs.to(rng.device)
-                token = int(torch.multinomial(probs, 1, generator=rng).item())
-                generated.append(token)
-                old_logprobs.append(float(logprobs[token].item()))
-                if token in stops:
-                    break
-                sequence = torch.cat((sequence, sequence.new_tensor([[token]])), dim=1)
+        was_training = self.model.training
+        self.model.eval()
+        try:
+            with torch.inference_mode(), ctx:
+                for _ in range(max_tokens):
+                    logits = self.model(input_ids=sequence, use_cache=False).logits[0, -1].float()
+                    logprobs = torch.log_softmax(logits / temperature, dim=-1)
+                    probs = logprobs.exp()
+                    if rng is not None:
+                        probs = probs.to(rng.device)
+                    token = int(torch.multinomial(probs, 1, generator=rng).item())
+                    generated.append(token)
+                    old_logprobs.append(float(logprobs[token].item()))
+                    if token in stops:
+                        break
+                    sequence = torch.cat((sequence, sequence.new_tensor([[token]])), dim=1)
+        finally:
+            self.model.train(was_training)
 
         text = self.tokenizer.decode(generated, skip_special_tokens=True)
         generation = MainGeneration(

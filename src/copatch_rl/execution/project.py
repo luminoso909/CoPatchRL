@@ -319,6 +319,11 @@ def run_in_docker(
         f'type=bind,"source={tmp_source}",target=/tmp',
         "--env=PYTHONDONTWRITEBYTECODE=1",
         "--env=PYTHONPATH=/testbed",
+        "--env=CONDA_DEFAULT_ENV=testbed",
+        (
+            "--env=PATH=/opt/miniconda3/envs/testbed/bin:/opt/miniconda3/bin:"
+            "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        ),
         "--entrypoint",
         command[0],
         "--",
@@ -836,3 +841,46 @@ def run_tester_verification(
         candidate_result=cand_res,
         regression_result=reg_res,
     )
+
+
+def extract_repo_from_docker_image(
+    image_tag: str,
+    dest_dir: Path,
+    *,
+    container_repo_path: str = "/testbed",
+    pull_if_missing: bool = False,
+    timeout: int = 180,
+) -> Path:
+    """Extract /testbed from a prebuilt SWE Docker image into a reusable host cache directory."""
+    dest_dir = dest_dir.expanduser().resolve()
+    if (dest_dir / ".git").exists():
+        return dest_dir
+
+    if pull_if_missing:
+        inspect = _run_process(["docker", "image", "inspect", image_tag], timeout=15)
+        if inspect.returncode != 0:
+            pulled = _run_process(["docker", "pull", image_tag], timeout=max(timeout, 600))
+            if pulled.returncode != 0:
+                raise SandboxError(f"docker pull {image_tag} failed: {pulled.output}")
+
+    dest_dir.parent.mkdir(parents=True, exist_ok=True)
+    name = "copatch-extract-" + uuid.uuid4().hex[:12]
+    staging = Path(tempfile.mkdtemp(prefix=f".{dest_dir.name}-", dir=dest_dir.parent))
+    extracted = staging / "repo"
+    try:
+        created = _run_process(["docker", "create", "--name", name, image_tag], timeout=30)
+        if created.returncode != 0:
+            raise SandboxError(f"docker create {image_tag} failed: {created.output}")
+        copied = _run_process(
+            ["docker", "cp", f"{name}:{container_repo_path}", str(extracted)],
+            timeout=timeout,
+        )
+        if copied.returncode != 0 or not (extracted / ".git").exists():
+            raise SandboxError(f"docker cp {name}:{container_repo_path} failed: {copied.output}")
+        if dest_dir.exists():
+            shutil.rmtree(dest_dir)
+        extracted.replace(dest_dir)
+        return dest_dir
+    finally:
+        _run_process(["docker", "rm", "--force", name], timeout=10)
+        shutil.rmtree(staging, ignore_errors=True)

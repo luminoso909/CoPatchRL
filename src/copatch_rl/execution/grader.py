@@ -641,7 +641,10 @@ def grade_patch_in_container(
         )
 
     with tempfile.TemporaryDirectory(prefix="copatch-grade-") as staging:
-        eval_dir = Path(staging)
+        # Keep the host parent private. Only its child is mounted read-only.
+        # A container without DAC_OVERRIDE must be able to traverse that child.
+        eval_dir = Path(staging) / "eval"
+        eval_dir.mkdir()
         (eval_dir / "candidate.patch").write_text(patch.patch_text, encoding="utf-8")
         if eval_script.strip():
             (eval_dir / "official_eval.sh").write_text(eval_script, encoding="utf-8")
@@ -658,6 +661,10 @@ def grade_patch_in_container(
                 fallback_test_ids=all_ids,
             )
         (eval_dir / "run_grade.sh").write_text(script, encoding="utf-8")
+
+        eval_dir.chmod(0o755)
+        for entry in eval_dir.iterdir():
+            entry.chmod(0o644)
 
         exec_fn = runner if runner is not None else run_grader_docker
         try:

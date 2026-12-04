@@ -8,8 +8,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from copatch_rl import cli
-from copatch_rl.agent import EpisodeMemory, Journal, run_episode
+from copatch_rl import cli, tools
+from copatch_rl.agent import EpisodeMemory, Journal, _worker_prompt, run_episode
 from copatch_rl.contracts import (
     Difficulty,
     ErrorCode,
@@ -95,6 +95,21 @@ class RoleScriptedModel:
 
     def reply_many(self, prompts: list[tuple[str, str]], max_tokens: int) -> list[Reply]:
         return [self.reply(s, u, max_tokens) for s, u in prompts]
+
+
+def test_worker_prompts_show_only_permitted_tools_with_executable_argument_names() -> None:
+    for role in Role:
+        if role == Role.MAIN:
+            continue
+        calls = [
+            json.loads(line) for line in _worker_prompt(role).splitlines() if line.startswith("{")
+        ]
+        assert {call["tool"] for call in calls} == tools.allowed_tools(role)
+        for call in calls:
+            if call["tool"] in {"Read", "Write", "Edit"}:
+                assert call["path"]
+            if call["tool"] == "Edit":
+                assert call["old_string"] and call["new_string"]
 
 
 def test_b0_strong_rule_runs_turn1_regression_fail_then_turn2_parallel_early_stop(
@@ -389,6 +404,7 @@ def test_unified_token_budget_seals_candidate_and_tracks_prompt_plus_completion(
         harness=HarnessSettings(task_token_budget=20),
     )
     assert res.episode.ended_by == ErrorCode.BUDGET_EXHAUSTED
+    assert res.episode.turns[0].tester_status == TesterStatus.NOT_RUN
     assert res.episode.patch is not None and res.episode.patch.apply_verified
     assert len(res.episode.turns) == 1
     assert res.episode.prompt_tokens + res.episode.completion_tokens > 0

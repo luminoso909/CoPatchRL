@@ -73,46 +73,57 @@ Hard DAG rules over the 5 roles (`searcher`, `planner`, `coder`, `reviewer`, `te
 - Each role appears at most once per turn; every non-final node MUST be referenced by a later step.
 - The final step must be a single `tester` node whose `ref` includes `coder`."""
 
+_TOOL_EXAMPLES = {
+    "Read": '{"tool":"Read","path":"src/example.py","offset":1,"limit":80}',
+    "Write": '{"tool":"Write","path":"src/example.py","content":"complete file contents"}',
+    "Edit": '{"tool":"Edit","path":"src/example.py","old_string":"exact unique text",'
+    '"new_string":"replacement text"}',
+    "Glob": '{"tool":"Glob","pattern":"**/*.py"}',
+    "Grep": '{"tool":"Grep","pattern":"regex","glob":"**/*.py"}',
+    "Bash": '{"tool":"Bash","command":"pytest tests/test_example.py -q"}',
+}
+
 ROLE_PROMPTS: dict[Role, str] = {
     Role.SEARCHER: (
-        "You are searcher (read-only code locator). Allowed tools: Read, Glob, Grep. "
+        "You are searcher (read-only code locator). "
         "Locate relevant files, classes, functions, call chains, and existing tests. "
-        "Return one JSON object per step: either a tool call "
-        '{"tool":"Read|Glob|Grep",...} or '
-        '{"tool":"finish","report":"<concise findings>"}.'
+        'Finish with {"tool":"finish","report":"<concise findings>"}.'
     ),
     Role.PLANNER: (
-        "You are planner (read-only root-cause & blueprint architect). Allowed tools: Read, Glob. "
+        "You are planner (read-only root-cause & blueprint architect). "
         "Analyze root cause and design a concrete multi-file fix plan and edge-case checklist. "
-        "Do not write source code. Return one JSON object per step: either a tool call "
-        '{"tool":"Read|Glob",...} or '
-        '{"tool":"finish","report":"<root cause & plan>"}.'
+        'Finish with {"tool":"finish","report":"<root cause & plan>"}.'
     ),
     Role.CODER: (
         "You are coder (sole repository patch author). "
-        "Allowed tools: Read, Write, Edit, Glob, Grep, Bash. "
-        "Apply minimal, clean code fixes directly on disk using Write/Edit. "
-        "Return one JSON object per step: either a tool call "
-        '{"tool":"Read|Write|Edit|Glob|Grep|Bash",...} or '
-        '{"tool":"finish","report":"<patch summary>"}.'
+        "Apply minimal fixes directly with Edit or Write. Bash sees a read-only repository. "
+        'Finish with {"tool":"finish","report":"<patch summary>"}.'
     ),
     Role.REVIEWER: (
-        "You are reviewer (read-only code review director). Allowed tools: Read, Glob, Grep. "
+        "You are reviewer (read-only code review director). "
         "Audit compatibility risks, regression risks, incomplete fixes, and missed call sites. "
-        "Never modify source files. Return one JSON object per step: either a tool call "
-        '{"tool":"Read|Glob|Grep",...} or '
-        '{"tool":"finish","report":"<review findings>"}.'
+        'Finish with {"tool":"finish","report":"<review findings>"}.'
     ),
     Role.TESTER: (
         "You are tester (read-only reproduction & regression verifier). "
-        "Allowed tools: Read, Glob, Grep, Bash. Never edit repository files. "
-        "Craft a minimal Python repro script that fails on base_commit and passes after the fix, "
-        "plus relevant repository pytest target paths (e.g. ['tests/test_mod.py']). "
-        "Return one JSON object per step: either a tool call or "
+        "Check the actual API and locate a small existing pytest target. "
+        "Write a standalone Python script that asserts the expected behavior, failing on the "
+        "base and passing on the fix. Create any fixtures in tempfile.TemporaryDirectory() "
+        "on each run. The issue author's files and services are unavailable. "
+        "Submit by the last step (inner_steps_left=1) with "
         '{"tool":"finish","repro_script":"<python code>",'
-        '"regression_targets":["tests/..."],"report":"<summary>"}.'
+        '"regression_targets":["<existing pytest path>"],"report":"<summary>"}.'
     ),
 }
+
+
+def _worker_prompt(role: Role) -> str:
+    examples = (_TOOL_EXAMPLES[name] for name in sorted(tools.allowed_tools(role)))
+    return (
+        ROLE_PROMPTS[role]
+        + "\nReturn one JSON object per step. Use these exact top-level argument names. "
+        "Paths are repository-relative.\n" + "\n".join(examples)
+    )
 
 
 class Model(Protocol):
@@ -615,7 +626,7 @@ def _run_sub_agent(
         "history": [],
     }
 
-    system = ROLE_PROMPTS[role]
+    system = _worker_prompt(role)
     max_steps = _step_limit_for_role(role, settings)
     history: list[dict[str, str]] = []
     last_text = ""
@@ -977,7 +988,7 @@ def run_episode(
                         num_edges=parsed_dag.num_edges,
                         num_steps=parsed_dag.num_steps,
                         roles=parsed_dag.roles,
-                        tester_status=TesterStatus.TIMEOUT,
+                        tester_status=TesterStatus.NOT_RUN,
                         early_stopped=False,
                     )
                 )

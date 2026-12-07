@@ -61,7 +61,7 @@
   <circle cx="708.0" cy="232.0" r="24.0" fill="#4F46E5" stroke="#FFFFFF" stroke-width="2.4" filter="url(#node-shadow)"/>
   <text x="708.0" y="239.9" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="20.4" font-weight="700" fill="#FFFFFF" text-anchor="middle">C</text>
   <text x="746.0" y="224.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="16" font-weight="700" fill="#312E81" text-anchor="start">目标节点 v_C^(2) · Coder</text>
-  <text x="746.0" y="246.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.5" font-weight="600" fill="#4338CA" text-anchor="start">Turn 2 · Step 2 ｜ 共享冻结 Qwen3-8B (T=0)</text>
+  <text x="746.0" y="246.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="600" fill="#4338CA" text-anchor="start">Turn 2 · Step 2 ｜ 共享冻结工人 (DeepSeek Flash / --sub vllm, T=0)</text>
   <rect x="676.0" y="272.0" width="350.0" height="134.0" rx="8" fill="#FFFFFF" stroke="#A5B4FC" stroke-width="1.1"/>
   <text x="688.0" y="294.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.5" font-weight="700" fill="#1E1B4B" text-anchor="start">内层执行机制（短步 3~6 步 ReAct 循环）：</text>
   <text x="688.0" y="314.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="400" fill="#334155" text-anchor="start">1. 汇总左侧 4 路结构化文本线索（零整库源码堆叠）</text>

@@ -10,8 +10,8 @@
   </filter>
 </defs>
 <rect width="1560" height="1140" fill="#FFFFFF"/>
-  <text x="30.0" y="38.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="20" font-weight="700" fill="#0F172A" text-anchor="start">图 3 · B0–B4 五组实验对照详细架构（含跨轮连线）与成对 DeepSeek API 迁移实验</text>
-  <text x="30.0" y="60.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">公平控制前提：全员评测不看难度标签 · 共享冻结 Qwen3-8B (T=0) · 同 6 工具与 Docker 沙盒 · 最多 3 轮 · Tester 真绿灯早停</text>
+  <text x="30.0" y="38.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="20" font-weight="700" fill="#0F172A" text-anchor="start">图 3 · B0–B4 六组实验对照架构（含跨轮连线）与正式 50 题终考双线口径</text>
+  <text x="30.0" y="60.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="12.0" font-weight="400" fill="#475569" text-anchor="start">公平控制前提：全员评测不看难度标签 · 共享冻结 DeepSeek Flash (T=0，关思考) · 同 6 工具与 Docker 沙盒 · 最多 3 轮 · 共享 32,768 Token 上限</text>
   <rect x="28.0" y="72.0" width="1504.0" height="34.0" rx="8" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.1"/>
   <line x1="44" y1="89" x2="72" y2="89" stroke="#1E293B" stroke-width="1.9" marker-end="url(#arr-intra)"/>
   <text x="79.0" y="93.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11" font-weight="600" fill="#1E293B" text-anchor="start">轮内边 E_intra (ref)</text>
@@ -47,12 +47,12 @@
   <text x="52.0" y="192.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="400" fill="#334155" text-anchor="start">• 合并原极简流 + 规则组</text>
   <text x="52.0" y="209.5" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="400" fill="#334155" text-anchor="start">• 调度：手写 if-else，无 Main</text>
   <text x="52.0" y="227.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="400" fill="#334155" text-anchor="start">• 角色：S/C/R/T（永不叫 P）</text>
-  <text x="52.0" y="244.5" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="400" fill="#334155" text-anchor="start">• 训练：¥0（强性价比对手）</text>
+  <text x="52.0" y="244.5" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="400" fill="#334155" text-anchor="start">• 终考：16/50 (32%) ｜ 31.6k</text>
   <rect x="1382.0" y="150.0" width="138.0" height="108.0" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.0"/>
-  <text x="1392.0" y="172.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="600" fill="#1E293B" text-anchor="start">最硬核便宜对手</text>
-  <text x="1392.0" y="190.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="600" fill="#1E293B" text-anchor="start">简单题首轮早停</text>
-  <text x="1392.0" y="208.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="600" fill="#1E293B" text-anchor="start">失败并行 S+R</text>
-  <text x="1392.0" y="226.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="600" fill="#1E293B" text-anchor="start">缺规划师 P 视角</text>
+  <text x="1392.0" y="172.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="600" fill="#1E293B" text-anchor="start">强手写规则基线</text>
+  <text x="1392.0" y="190.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="600" fill="#1E293B" text-anchor="start">F2P 37.33%</text>
+  <text x="1392.0" y="208.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="600" fill="#1E293B" text-anchor="start">T2 固定 R+S 并行</text>
+  <text x="1392.0" y="226.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="600" fill="#1E293B" text-anchor="start">API 费 ¥1.30</text>
   <ellipse cx="535.0" cy="204.0" rx="135.0" ry="48.0" fill="#FFFFFF" stroke="#F59E0B" stroke-width="1.5"/>
   <ellipse cx="905.0" cy="204.0" rx="148.0" ry="54.0" fill="#FFFFFF" stroke="#F59E0B" stroke-width="1.5"/>
   <ellipse cx="1235.0" cy="204.0" rx="126.0" ry="52.0" fill="#FFFFFF" stroke="#F59E0B" stroke-width="1.5"/>
@@ -109,12 +109,12 @@
   <text x="52.0" y="334.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="400" fill="#334155" text-anchor="start">• 调度：死跑 5 人纯串行</text>
   <text x="52.0" y="351.5" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="400" fill="#334155" text-anchor="start">• 角色：S→P→R→C→T 全员</text>
   <text x="52.0" y="369.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="400" fill="#334155" text-anchor="start">• 无层内并行，不看题面</text>
-  <text x="52.0" y="386.5" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="400" fill="#334155" text-anchor="start">• 训练：¥0（豪华死流程）</text>
+  <text x="52.0" y="386.5" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="400" fill="#334155" text-anchor="start">• 终考：13/50 (26%) ｜ 31.9k</text>
   <rect x="1382.0" y="292.0" width="138.0" height="108.0" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.0"/>
   <text x="1392.0" y="314.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="600" fill="#1E293B" text-anchor="start">豪华固定流参照</text>
-  <text x="1392.0" y="332.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="600" fill="#1E293B" text-anchor="start">简单题烧满 5 人</text>
-  <text x="1392.0" y="350.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="600" fill="#1E293B" text-anchor="start">串行步数最长</text>
-  <text x="1392.0" y="368.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="600" fill="#1E293B" text-anchor="start">人多未必更准</text>
+  <text x="1392.0" y="332.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="600" fill="#1E293B" text-anchor="start">F2P 31.00%</text>
+  <text x="1392.0" y="350.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="600" fill="#1E293B" text-anchor="start">前置角色耗尽预算</text>
+  <text x="1392.0" y="368.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="600" fill="#1E293B" text-anchor="start">T2 仅 50% 完成 C</text>
   <ellipse cx="535.0" cy="346.0" rx="174.0" ry="46.0" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.5"/>
   <ellipse cx="905.0" cy="346.0" rx="168.0" ry="46.0" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.5"/>
   <ellipse cx="1235.0" cy="346.0" rx="134.0" ry="46.0" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.5"/>
@@ -176,18 +176,18 @@
   <rect x="40.0" y="432.0" width="256.0" height="112.0" rx="8" fill="#FFFFFF" stroke="#DC2626" stroke-width="1.3"/>
   <text x="52.0" y="454.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="13.5" font-weight="700" fill="#DC2626" text-anchor="start">B2 · 零样本动态 DAG</text>
   <text x="52.0" y="476.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="400" fill="#334155" text-anchor="start">• 调度：未训练裸 Qwen3-1.7B</text>
-  <text x="52.0" y="493.5" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="400" fill="#334155" text-anchor="start">• 温度：Main T=0，8B T=0</text>
+  <text x="52.0" y="493.5" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="400" fill="#334155" text-anchor="start">• 温度：Main T=0，工人 T=0</text>
   <text x="52.0" y="511.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="400" fill="#334155" text-anchor="start">• 靠 Prompt 裸输出 YAML</text>
-  <text x="52.0" y="528.5" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="400" fill="#334155" text-anchor="start">• 训练：¥0（训练前反衬）</text>
+  <text x="52.0" y="528.5" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="400" fill="#334155" text-anchor="start">• 终考：16/50 (32%) ｜ 31.6k</text>
   <rect x="1382.0" y="434.0" width="138.0" height="108.0" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.0"/>
-  <text x="1392.0" y="456.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="600" fill="#1E293B" text-anchor="start">训练前反衬基线</text>
-  <text x="1392.0" y="474.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="600" fill="#1E293B" text-anchor="start">YAML/规则常错</text>
-  <text x="1392.0" y="492.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="600" fill="#1E293B" text-anchor="start">非法轮直接拦截</text>
-  <text x="1392.0" y="510.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="600" fill="#1E293B" text-anchor="start">证明 SFT 刚需</text>
+  <text x="1392.0" y="456.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="600" fill="#1E293B" text-anchor="start">训练前零样本基线</text>
+  <text x="1392.0" y="474.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="600" fill="#1E293B" text-anchor="start">F2P 38.00%</text>
+  <text x="1392.0" y="492.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="600" fill="#1E293B" text-anchor="start">DAG 99% 但全单调</text>
+  <text x="1392.0" y="510.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="600" fill="#1E293B" text-anchor="start">只会重复 S→C→T</text>
   <ellipse cx="535.0" cy="488.0" rx="130.0" ry="46.0" fill="#FFFFFF" stroke="#FCA5A5" stroke-width="1.5"/>
   <rect x="778.0" y="450.0" width="254.0" height="76.0" rx="10" fill="#FEE2E2" stroke="#DC2626" stroke-width="1.5" stroke-dasharray="5 3"/>
   <text x="905.0" y="482.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="12" font-weight="700" fill="#B91C1C" text-anchor="middle">❌ YAML 解析 / DAG 规则报错</text>
-  <text x="905.0" y="504.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="400" fill="#7F1D1D" text-anchor="middle">拦截不烧 8B · 耗 1 轮 · 保留 T1 补丁</text>
+  <text x="905.0" y="504.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="400" fill="#7F1D1D" text-anchor="middle">拦截不烧工人 · 耗 1 轮 · 保留 T1 补丁</text>
   <ellipse cx="1235.0" cy="488.0" rx="114.0" ry="44.0" fill="#FFFFFF" stroke="#FCA5A5" stroke-width="1.5"/>
   <path d="M 467.0 488.0 L 515.0 488.0" fill="none" stroke="#1E293B" stroke-width="1.9" marker-end="url(#arr-intra)"/>
   <path d="M 552.0 488.0 L 600.0 488.0" fill="none" stroke="#1E293B" stroke-width="1.9" marker-end="url(#arr-intra)"/>
@@ -210,16 +210,16 @@
   <text x="1288.0" y="492.9" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="12.75" font-weight="700" fill="#FFFFFF" text-anchor="middle">T</text>
   <rect x="28.0" y="564.0" width="1504.0" height="132.0" rx="10" fill="#F0F9FF" stroke="#0284C7" stroke-width="1.1"/>
   <rect x="40.0" y="574.0" width="256.0" height="112.0" rx="8" fill="#FFFFFF" stroke="#0284C7" stroke-width="1.3"/>
-  <text x="52.0" y="596.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="13.5" font-weight="700" fill="#0284C7" text-anchor="start">B3 · 动态 DAG（仅 SFT）</text>
-  <text x="52.0" y="618.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="400" fill="#334155" text-anchor="start">• 调度：1.7B + LoRA (SFT)</text>
-  <text x="52.0" y="635.5" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="400" fill="#334155" text-anchor="start">• 数据：150 题 (~450-480 样)</text>
-  <text x="52.0" y="653.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="400" fill="#334155" text-anchor="start">• 过 5 道筛子；评测 T=0</text>
-  <text x="52.0" y="670.5" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="400" fill="#334155" text-anchor="start">• 兼作 GRPO 初始与 π_ref</text>
+  <text x="52.0" y="596.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="13.5" font-weight="700" fill="#0284C7" text-anchor="start">B3-v2 · 动态 DAG（仅 SFT）</text>
+  <text x="52.0" y="618.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="400" fill="#334155" text-anchor="start">• 调度：1.7B + LoRA (3 epoch)</text>
+  <text x="52.0" y="635.5" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="400" fill="#334155" text-anchor="start">• 数据：212 样 (32 真+180 合)</text>
+  <text x="52.0" y="653.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="400" fill="#334155" text-anchor="start">• 同基座双加载兼作 π_ref</text>
+  <text x="52.0" y="670.5" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="400" fill="#334155" text-anchor="start">• 终考：17/50 (34%) ｜ 29.9k</text>
   <rect x="1382.0" y="576.0" width="138.0" height="108.0" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.0"/>
   <text x="1392.0" y="598.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="600" fill="#1E293B" text-anchor="start">验证 SFT 贡献</text>
-  <text x="1392.0" y="616.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="600" fill="#1E293B" text-anchor="start">可执行率 ≥ 85%</text>
-  <text x="1392.0" y="634.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="600" fill="#1E293B" text-anchor="start">学会基础变阵</text>
-  <text x="1392.0" y="652.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="600" fill="#1E293B" text-anchor="start">作为 B4 起点</text>
+  <text x="1392.0" y="616.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="600" fill="#1E293B" text-anchor="start">F2P 40.33%</text>
+  <text x="1392.0" y="634.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="600" fill="#1E293B" text-anchor="start">DAG 81.5% 偏低</text>
+  <text x="1392.0" y="652.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="600" fill="#1E293B" text-anchor="start">第34题诊断+1</text>
   <ellipse cx="535.0" cy="630.0" rx="158.0" ry="48.0" fill="#FFFFFF" stroke="#38BDF8" stroke-width="1.5"/>
   <ellipse cx="905.0" cy="630.0" rx="148.0" ry="54.0" fill="#FFFFFF" stroke="#38BDF8" stroke-width="1.5"/>
   <ellipse cx="1235.0" cy="630.0" rx="112.0" ry="46.0" fill="#FFFFFF" stroke="#38BDF8" stroke-width="1.5"/>
@@ -268,16 +268,16 @@
   <text x="1286.0" y="635.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="12.75" font-weight="700" fill="#FFFFFF" text-anchor="middle">T</text>
   <rect x="28.0" y="706.0" width="1504.0" height="132.0" rx="10" fill="#EEF2FF" stroke="#4F46E5" stroke-width="1.6"/>
   <rect x="40.0" y="716.0" width="256.0" height="112.0" rx="8" fill="#FFFFFF" stroke="#4F46E5" stroke-width="1.3"/>
-  <text x="52.0" y="738.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="13.5" font-weight="700" fill="#4F46E5" text-anchor="start">B4 · SFT+GRPO 主角 ★</text>
-  <text x="52.0" y="760.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="400" fill="#334155" text-anchor="start">• 从 B3 起训，80 题 × G=4</text>
-  <text x="52.0" y="777.5" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="400" fill="#334155" text-anchor="start">• 采样 T=1.0 ｜ 评测 T=0</text>
-  <text x="52.0" y="795.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="400" fill="#334155" text-anchor="start">• 单调奖励 + KL(β=0.04)</text>
-  <text x="52.0" y="812.5" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="400" fill="#334155" text-anchor="start">• 按题难度与报错智能变阵</text>
+  <text x="52.0" y="738.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="13.5" font-weight="700" fill="#4F46E5" text-anchor="start">B4 · SFT+GRPO（u0020 / final）★</text>
+  <text x="52.0" y="760.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="400" fill="#334155" text-anchor="start">• 从 B3-v2 起训，120 组 × G=4</text>
+  <text x="52.0" y="777.5" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="400" fill="#334155" text-anchor="start">• 113 次更新，同基座双 LoRA</text>
+  <text x="52.0" y="795.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="400" fill="#334155" text-anchor="start">• 单调奖励 + 非负 KL(β=0.04)</text>
+  <text x="52.0" y="812.5" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="400" fill="#334155" text-anchor="start">• u0020 36% ｜ final 40%</text>
   <rect x="1382.0" y="718.0" width="138.0" height="108.0" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.0"/>
-  <text x="1392.0" y="740.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="600" fill="#1E293B" text-anchor="start">项目核心主角</text>
-  <text x="1392.0" y="758.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="600" fill="#1E293B" text-anchor="start">难题提前请 P+R</text>
-  <text x="1392.0" y="776.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="600" fill="#1E293B" text-anchor="start">大回归重构方案</text>
-  <text x="1392.0" y="794.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="600" fill="#1E293B" text-anchor="start">比较解决率/Token</text>
+  <text x="1392.0" y="740.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="600" fill="#1E293B" text-anchor="start">终考全场领跑</text>
+  <text x="1392.0" y="758.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="600" fill="#1E293B" text-anchor="start">F2P 46.3%/48.3%</text>
+  <text x="1392.0" y="776.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="600" fill="#1E293B" text-anchor="start">DAG 升至 89.3%</text>
+  <text x="1392.0" y="794.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.8" font-weight="600" fill="#1E293B" text-anchor="start">唯一破冰 Hard</text>
   <ellipse cx="535.0" cy="772.0" rx="166.0" ry="56.0" fill="#FFFFFF" stroke="#6366F1" stroke-width="1.7"/>
   <ellipse cx="905.0" cy="772.0" rx="166.0" ry="56.0" fill="#FFFFFF" stroke="#6366F1" stroke-width="1.7"/>
   <ellipse cx="1235.0" cy="772.0" rx="128.0" ry="48.0" fill="#FFFFFF" stroke="#6366F1" stroke-width="1.7"/>
@@ -341,35 +341,35 @@
   <circle cx="1318.0" cy="772.0" r="15.0" fill="#0284C7" stroke="#FFFFFF" stroke-width="2.4" filter="url(#node-shadow)"/>
   <text x="1318.0" y="777.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="12.75" font-weight="700" fill="#FFFFFF" text-anchor="middle">T</text>
   <rect x="28.0" y="862.0" width="1504.0" height="252.0" rx="12" fill="#F0FDF4" stroke="#16A34A" stroke-width="1.7" filter="url(#shadow)"/>
-  <rect x="44.0" y="876.0" width="488.0" height="26.0" rx="13.0" fill="#15803D" stroke="#166534" stroke-width="1.1"/>
-  <text x="288.0" y="893.3" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="12" font-weight="600" fill="#FFFFFF" text-anchor="middle">Stage 6 成对 API 迁移彩蛋：控制云端工人完全一致，精准隔离 1.7B 编排器价值</text>
-  <text x="552.0" y="894.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.5" font-weight="400" fill="#166534" text-anchor="start">（不重训 1.7B Main，预算紧张时优先保主实验，剩余预算充裕即执行）</text>
+  <rect x="44.0" y="876.0" width="534.0" height="26.0" rx="13.0" fill="#15803D" stroke="#166534" stroke-width="1.1"/>
+  <text x="311.0" y="893.3" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="12" font-weight="600" fill="#FFFFFF" text-anchor="middle">Stage 6 正式封存终考（50 题 SWE-bench Verified）：事前选模主线 + 长训对照</text>
+  <text x="596.0" y="894.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.5" font-weight="400" fill="#166534" text-anchor="start">（300/300 局全覆盖 · 619 份封存文件 SHA-256 核验 · 不以终考结果反选模型）</text>
   <rect x="48.0" y="920.0" width="290.0" height="174.0" rx="10" fill="#FFFFFF" stroke="#16A34A" stroke-width="1.4"/>
-  <text x="64.0" y="946.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="13.5" font-weight="700" fill="#166534" text-anchor="start">严格控制变量（共享环境）</text>
-  <text x="64.0" y="972.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.2" font-weight="400" fill="#334155" text-anchor="start">• 考卷：同 10 道 Hard 题</text>
-  <text x="64.0" y="991.5" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.2" font-weight="400" fill="#334155" text-anchor="start">  （来自 SWE-bench Verified）</text>
-  <text x="64.0" y="1011.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.2" font-weight="400" fill="#334155" text-anchor="start">• 工人：全部切换为 DeepSeek API</text>
-  <text x="64.0" y="1030.5" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.2" font-weight="400" fill="#334155" text-anchor="start">  （固定 T=0，替代本地 Qwen3-8B）</text>
-  <text x="64.0" y="1050.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.2" font-weight="400" fill="#334155" text-anchor="start">• 预算：同最多 3 轮 + 同总 Token 上限</text>
-  <text x="64.0" y="1069.5" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.2" font-weight="400" fill="#334155" text-anchor="start">• 零重训：直接复用 8B 训好的 B4 权重</text>
+  <text x="64.0" y="946.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="13.5" font-weight="700" fill="#166534" text-anchor="start">严格控制与防泄漏纪律</text>
+  <text x="64.0" y="972.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.0" font-weight="400" fill="#334155" text-anchor="start">• 考卷：50 题 SWE-bench Verified</text>
+  <text x="64.0" y="991.5" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.0" font-weight="400" fill="#334155" text-anchor="start">  （10 跨仓库，20E / 20M / 10H）</text>
+  <text x="64.0" y="1011.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.0" font-weight="400" fill="#334155" text-anchor="start">• 工人：统一 DeepSeek Flash (T=0)</text>
+  <text x="64.0" y="1030.5" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.0" font-weight="400" fill="#334155" text-anchor="start">• 预算：共享 32,768 Token / 最多 3 轮</text>
+  <text x="64.0" y="1050.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.0" font-weight="400" fill="#334155" text-anchor="start">• 核验：第 34 题单列 IS_PYPY 敏感性</text>
+  <text x="64.0" y="1069.5" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.0" font-weight="400" fill="#334155" text-anchor="start">• 成本：Wave 5 全程实付仅 ¥22.28</text>
   <rect x="418.0" y="920.0" width="680.0" height="78.0" rx="10" fill="#FFFBEB" stroke="#D97706" stroke-width="1.5"/>
-  <text x="434.0" y="944.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="13" font-weight="700" fill="#B45309" text-anchor="start">对照臂 A：B0（手写强规则） + DeepSeek API 工人</text>
-  <text x="434.0" y="968.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.5" font-weight="400" fill="#78350F" text-anchor="start">Turn 1: S → C → T  ｜  失败后 Turn 2/3: [S, R]并行 → C → T  （固定不调用 Planner）</text>
-  <text x="434.0" y="987.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.5" font-weight="400" fill="#92400E" text-anchor="start">用途：建立“纯靠 DeepSeek API + 强手写规则”的云端基线分数与 API 账单</text>
+  <text x="434.0" y="944.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="13" font-weight="700" fill="#B45309" text-anchor="start">主模型结果：B4-u0020（事前 Dev 20 题选模锁定 · 第 20 次更新）</text>
+  <text x="434.0" y="968.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.5" font-weight="400" fill="#78350F" text-anchor="start">解出 18/50 (36.0%) ｜ 平均 F2P 46.33% ｜ 每题 29,651 Token ｜ 估算 API 费 ¥0.88</text>
+  <text x="434.0" y="987.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.5" font-weight="400" fill="#92400E" text-anchor="start">相对强手写规则 B0 多解 2 题 (+4pp)、F2P 高 9pp，同时省 6.2% Token 与 32.5% API 费</text>
   <rect x="418.0" y="1016.0" width="680.0" height="78.0" rx="10" fill="#EEF2FF" stroke="#4F46E5" stroke-width="1.7"/>
-  <text x="434.0" y="1040.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="13" font-weight="700" fill="#3730A3" text-anchor="start">实验臂 B：B4（8B 训好的 1.7B 动态编排器） + DeepSeek API 工人</text>
-  <text x="434.0" y="1064.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.5" font-weight="400" fill="#312E81" text-anchor="start">零样本迁移：1.7B Main 看 Hard Issue 动态生成分层 DAG（按需请 P+R 护航 / 遇回归重构）</text>
-  <text x="434.0" y="1083.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.5" font-weight="400" fill="#4338CA" text-anchor="start">用途：检验 1.7B 编排策略脱离 8B 后，面对更强云端工人是否依然有效提分或省 API Token</text>
+  <text x="434.0" y="1040.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="13" font-weight="700" fill="#3730A3" text-anchor="start">独立长训对照：B4-final（120 组训练终点 · 第 113 次更新）</text>
+  <text x="434.0" y="1064.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.5" font-weight="400" fill="#312E81" text-anchor="start">解出 20/50 (40.0%) ｜ 平均 F2P 48.33% ｜ DAG 合法率 89.3% (+7.8pp) ｜ Hard 2/10</text>
+  <text x="434.0" y="1083.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="10.5" font-weight="400" fill="#4338CA" text-anchor="start">相对 B0 提升 +8pp、相对 B1 提升 +14pp；单独报告不反选，且仍比 B0 少用 Token</text>
   <path d="M 338 982 C 378 982, 378 959, 416 959" fill="none" stroke="#DC2626" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#arr-cross)"/>
   <path d="M 338 1032 C 378 1032, 378 1055, 416 1055" fill="none" stroke="#2563EB" stroke-width="2.2" marker-end="url(#arr-train)"/>
   <rect x="1174.0" y="920.0" width="338.0" height="174.0" rx="10" fill="#FFFFFF" stroke="#15803D" stroke-width="1.6"/>
-  <text x="1190.0" y="946.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="13" font-weight="700" fill="#166534" text-anchor="start">成对比较口径（如实报告结果与账单）</text>
-  <text x="1190.0" y="974.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.2" font-weight="400" fill="#1E293B" text-anchor="start">在云端工人完全一致的条件下逐题汇报：</text>
-  <text x="1190.0" y="993.5" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.2" font-weight="400" fill="#1E293B" text-anchor="start">1. 比较 B4+API 与 B0+API 各自解决题数；</text>
-  <text x="1190.0" y="1013.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.2" font-weight="400" fill="#1E293B" text-anchor="start">2. 比较两组总 Prompt/Completion 与费用；</text>
-  <text x="1190.0" y="1032.5" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.2" font-weight="400" fill="#1E293B" text-anchor="start">3. 如实记录提分、省钱取舍或无改善情形，</text>
-  <text x="1190.0" y="1052.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.2" font-weight="400" fill="#1E293B" text-anchor="start">   结论严格限定于这 10 道 Hard 题子集，</text>
-  <text x="1190.0" y="1071.5" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.2" font-weight="400" fill="#1E293B" text-anchor="start">   不直接外推全部仓库！</text>
+  <text x="1190.0" y="946.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="13" font-weight="700" fill="#166534" text-anchor="start">诚实边界与可扩展接口</text>
+  <text x="1190.0" y="974.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.0" font-weight="400" fill="#1E293B" text-anchor="start">1. 净增集中在 Django (23 题)；其余</text>
+  <text x="1190.0" y="993.5" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.0" font-weight="400" fill="#1E293B" text-anchor="start">   27 题三组均为 10 题（存在互换）；</text>
+  <text x="1190.0" y="1013.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.0" font-weight="400" fill="#1E293B" text-anchor="start">2. 113 更新中 22 组代码分差 / 91 组</text>
+  <text x="1190.0" y="1032.5" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.0" font-weight="400" fill="#1E293B" text-anchor="start">   辅助分差，主增益含首轮写入与合法率；</text>
+  <text x="1190.0" y="1052.0" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.0" font-weight="400" fill="#1E293B" text-anchor="start">3. 代码原生保留 --sub vllm，可零改</text>
+  <text x="1190.0" y="1071.5" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, -apple-system, Helvetica Neue, sans-serif" font-size="11.0" font-weight="400" fill="#1E293B" text-anchor="start">   代码迁移至本地开源 14B/8B 工人。</text>
   <path d="M 1098 959 C 1136 959, 1136 986, 1172 986" fill="none" stroke="#DC2626" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#arr-cross)"/>
   <path d="M 1098 1055 C 1136 1055, 1136 1032, 1172 1032" fill="none" stroke="#2563EB" stroke-width="2.2" marker-end="url(#arr-train)"/>
 </svg>

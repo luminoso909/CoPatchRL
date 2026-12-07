@@ -35,7 +35,7 @@ from copatch_rl.execution.project import (
     reclaim_workspace_trees,
     verify_clean_git_history,
 )
-from copatch_rl.models.project import LocalQwen, format_chat_prompt
+from copatch_rl.models.project import CompatibleAPI, DeepSeek, LocalQwen, format_chat_prompt
 from copatch_rl.training.config import HarnessSettings, TrainingSettings
 from copatch_rl.training.reward import Grade, reward_episode
 from copatch_rl.training.rollout import (
@@ -149,7 +149,7 @@ def _episode_is_settled(ep: EpisodeRecord) -> bool:
     return (
         ep.ended_by not in (ErrorCode.INFRA_ERROR, ErrorCode.DELIVERY_FAULT)
         and ep.grade is not None
-        and ep.grade.status in ("GRADED", "EMPTY_PATCH")
+        and ep.grade.scored
     )
 
 
@@ -219,7 +219,7 @@ def _backfill_sft_samples(
 
     added = 0
     for ep in episodes_in_order:
-        # Explicitly skip EMPTY_PATCH, INFRA_ERROR, and DELIVERY_FAULT without failing the batch.
+        # Only completed test runs provide teacher supervision.
         if ep.grade is None or ep.grade.status != "GRADED":
             continue
         for turn_outcome in ep.turns:
@@ -779,7 +779,7 @@ def run_stage2_preflight(
     # --- Item 2: 6-task B0 health check (cold vs steady-state timing) ---
     b0_cfg = RunConfig(
         experiment_group=ExperimentGroup.B0,
-        mode="local",
+        mode="hybrid" if isinstance(sub_model, (DeepSeek, CompatibleAPI)) else "local",
         policy_version="stage2-b0-smoke",
         seed=settings.model.init_seed,
     )
@@ -830,7 +830,7 @@ def run_stage2_preflight(
     )
     grpo_cfg = RunConfig(
         experiment_group=ExperimentGroup.B4,
-        mode="local",
+        mode="hybrid" if isinstance(sub_model, (DeepSeek, CompatibleAPI)) else "local",
         policy_version="stage2-temp-preflight-do-not-reuse",
         seed=settings.model.init_seed,
     )
@@ -1146,7 +1146,9 @@ def run_grpo_pipeline(
     train_tasks: Sequence[TaskSpec],
     dev_tasks: Sequence[TaskSpec],
     *,
-    b3_merged_path: Path,
+    b3_merged_path: Path | None = None,
+    base_model_path: Path | None = None,
+    b3_lora_path: Path | None = None,
     b3_dev_metrics: object,
     settings: TrainingSettings,
     workspace_factory: WorkspaceFactory,
@@ -1160,7 +1162,7 @@ def run_grpo_pipeline(
     reclaim_workspaces: bool = True,
     on_after_checkpoint: Callable[[int, int], None] | None = None,
 ) -> dict[str, object]:
-    """Wave 4: Serial GRPO from sealed b3_merged/ with zero-VRAM KL, Dev eval, and atomic resume."""
+    """Run GRPO from an unmerged B3 adapter or a legacy merged B3 base."""
     import torch
 
     from copatch_rl.training.checkpoint import CheckpointState, load_checkpoint, save_checkpoint
@@ -1173,6 +1175,7 @@ def run_grpo_pipeline(
     from copatch_rl.training.model_setup import (
         parameters_digest,
         prepare_grpo_from_b3,
+        prepare_grpo_from_b3_lora,
         reference_weights_digest,
     )
 
@@ -1183,6 +1186,38 @@ def run_grpo_pipeline(
     if not isinstance(b3_dev_metrics, CheckpointMetrics):
         raise ValueError("b3_dev_metrics must be a CheckpointMetrics instance")
 
+    dev_task_hash = task_list_sha256(dev_tasks)
+    identity = {
+        "stage": "wave4-grpo-b4",
+        "train_tasks_sha256": task_list_sha256(train_tasks),
+        "dev_tasks_sha256": dev_task_hash,
+    }
+    if b3_merged_path is not None and base_model_path is None and b3_lora_path is None:
+        base_path = Path(b3_merged_path).expanduser().resolve()
+        model, tokenizer, optimizer = prepare_grpo_from_b3(settings, base_path, device=device)
+        identity["b3_merged_path"] = str(base_path)
+    elif b3_merged_path is None and base_model_path is not None and b3_lora_path is not None:
+        base_path = Path(base_model_path).expanduser().resolve()
+        lora_path = Path(b3_lora_path).expanduser().resolve()
+        model, tokenizer, optimizer = prepare_grpo_from_b3_lora(
+            settings, base_path, lora_path, device=device
+        )
+        weights = lora_path / "adapter_model.safetensors"
+        if not weights.is_file():
+            weights = lora_path / "adapter_model.bin"
+        identity.update(
+            base_model_path=str(base_path),
+            b3_lora_path=str(lora_path),
+            b3_lora_sha256=hashlib.sha256(weights.read_bytes()).hexdigest(),
+            b3_lora_config_sha256=hashlib.sha256(
+                (lora_path / "adapter_config.json").read_bytes()
+            ).hexdigest(),
+        )
+    else:
+        raise ValueError(
+            "Specify either b3_merged_path alone or both base_model_path and b3_lora_path"
+        )
+
     output_dir = Path(output_dir).expanduser().resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
     ckpt_dir = output_dir / "checkpoints"
@@ -1191,15 +1226,10 @@ def run_grpo_pipeline(
     metrics_path = output_dir / "grpo_metrics.jsonl"
     dev_history_path = output_dir / "dev_checkpoints.jsonl"
     trajectories_path = output_dir / "grpo_trajectories.jsonl"
-    dev_task_hash = task_list_sha256(dev_tasks)
 
-    model, tokenizer, optimizer = prepare_grpo_from_b3(settings, b3_merged_path, device=device)
-    identity = {
-        "stage": "wave4-grpo-b4",
-        "train_tasks_sha256": task_list_sha256(train_tasks),
-        "dev_tasks_sha256": dev_task_hash,
-        "b3_merged_path": str(Path(b3_merged_path).expanduser().resolve()),
-    }
+    # Preserve legacy local checkpoint identities while separating API workers.
+    if isinstance(sub_model, (DeepSeek, CompatibleAPI)):
+        identity["sub_model_id"] = sub_model.name
 
     # Build deterministic task sequence across epochs.
     total_planned = int(math.ceil(len(train_tasks) * epochs))
@@ -1265,16 +1295,14 @@ def run_grpo_pipeline(
         if update_idx in dev_candidates_by_update:
             return dev_candidates_by_update[update_idx]
         ckpt_id = f"b4-u{update_idx:04d}"
-        eval_main = LocalQwen.from_loaded(
-            model, tokenizer, name=ckpt_id, base_name=str(b3_merged_path.resolve())
-        )
+        eval_main = LocalQwen.from_loaded(model, tokenizer, name=ckpt_id, base_name=str(base_path))
         lora_digest = parameters_digest(
             [(n, p) for n, p in model.named_parameters() if p.requires_grad]
         )
         weights_digest = hashlib.sha256((initial_ref_digest + lora_digest).encode()).hexdigest()
         eval_cfg = RunConfig(
             experiment_group=ExperimentGroup.B4,
-            mode="local",
+            mode="hybrid" if isinstance(sub_model, (DeepSeek, CompatibleAPI)) else "local",
             policy_version=ckpt_id,
             seed=settings.model.init_seed,
         )
@@ -1305,7 +1333,7 @@ def run_grpo_pipeline(
         )
         snap_dir = ckpt_dir / ckpt_id
         snap_dir.mkdir(parents=True, exist_ok=True)
-        model.save_pretrained(snap_dir)
+        model.save_pretrained(snap_dir, selected_adapters=["default"])
         _append_jsonl_atomic(
             dev_history_path,
             json.dumps(_serialize_checkpoint_metrics(metrics), ensure_ascii=False),
@@ -1341,10 +1369,12 @@ def run_grpo_pipeline(
     while cursor < len(schedule_indices):
         task = train_tasks[schedule_indices[cursor]]
         policy_version = f"b4-u{updates_completed:04d}-g{cursor:04d}"
-        live_main = LocalQwen.from_loaded(model, tokenizer, name=policy_version)
+        live_main = LocalQwen.from_loaded(
+            model, tokenizer, name=policy_version, base_name=str(base_path)
+        )
         group_cfg = RunConfig(
             experiment_group=ExperimentGroup.B4,
-            mode="local",
+            mode="hybrid" if isinstance(sub_model, (DeepSeek, CompatibleAPI)) else "local",
             policy_version=policy_version,
             seed=settings.model.init_seed + cursor,
         )
@@ -1475,6 +1505,7 @@ def run_grpo_pipeline(
         best_dir = ckpt_dir / selection.best_candidate.checkpoint_id
 
     final_report: dict[str, object] = {
+        "run_identity": identity,
         "updates_completed": updates_completed,
         "counters": counters,
         "reference_digest_verified": reference_weights_digest(model) == initial_ref_digest,

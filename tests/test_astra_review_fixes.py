@@ -12,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
+import yaml
 
 from copatch_rl import cli
 from copatch_rl.agent import Journal, run_episode
@@ -217,10 +218,10 @@ class _SimpleFixSub:
         return 10
 
     def reply(self, system: str, user: str, max_tokens: int) -> Reply:
-        parsed = json.loads(user)
+        parsed = yaml.safe_load(user.split("\n## Steps\n", 1)[0])
         role = parsed["role"]
         if role == "coder":
-            if parsed.get("history"):
+            if "\nstep=" in user:
                 return Reply(
                     json.dumps({"tool": "finish", "report": "Fixed add"}), self.name, 10, 5
                 )
@@ -1032,7 +1033,7 @@ def test_p1_06_teacher_empty_patch_handling_crash_backfill_and_dedup(tmp_path: P
 
     class _ConditionalSub(_SimpleFixSub):
         def reply(self, system: str, user: str, max_tokens: int) -> Reply:
-            parsed = json.loads(user)
+            parsed = yaml.safe_load(user.split("\n## Steps\n", 1)[0])
             if parsed["issue"]["instance_id"] == "empty__1" and parsed["role"] == "coder":
                 return Reply(json.dumps({"tool": "finish", "report": "no edit"}), self.name, 10, 5)
             return super().reply(system, user, max_tokens)
@@ -1150,9 +1151,9 @@ def test_p1_07_tester_real_pass_count_and_untrusted_command_blocking(tmp_path: P
             self.tester_turn = 0
 
         def reply(self, system: str, user: str, max_tokens: int) -> Reply:
-            parsed = json.loads(user)
+            parsed = yaml.safe_load(user.split("\n## Steps\n", 1)[0])
             if parsed["role"] == "coder":
-                if parsed["turn"] == 1 and not parsed.get("history"):
+                if parsed["turn"] == 1 and "\nstep=" not in user:
                     return super().reply(system, user, max_tokens)
                 return Reply(json.dumps({"tool": "finish", "report": "done"}), self.name, 10, 5)
             if parsed["role"] == "tester":
@@ -1263,7 +1264,7 @@ def test_p1_08_worker_shared_view_strips_unreferenced_node_reports(tmp_path: Pat
                 return 10
 
             def reply(self, system: str, user: str, max_tokens: int) -> Reply:
-                parsed = json.loads(user)
+                parsed = yaml.safe_load(user.split("\n## Steps\n", 1)[0])
                 role = parsed["role"]
                 if role == "planner":
                     return Reply(
@@ -1830,7 +1831,7 @@ def test_p2_13_grpo_trajectory_disk_persistence_and_independent_recomputation(
     from copatch_rl.pipelines import HarnessEpisodeRunner
 
     cfg = RunConfig(
-        experiment_group=ExperimentGroup.B4, mode="local", policy_version="b4-u0000-g0000", seed=7
+        experiment_group=ExperimentGroup.B4, mode="hybrid", policy_version="b4-u0000-g0000", seed=7
     )
     adapter = TrainingAdapter(
         lambda t, c, ep_id: HarnessEpisodeRunner(

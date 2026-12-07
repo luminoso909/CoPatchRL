@@ -10,7 +10,14 @@ from enum import StrEnum
 from typing import Protocol
 from uuid import uuid4
 
-from copatch_rl.contracts import EpisodeRecord, ErrorCode, RunConfig, TaskSpec, Trajectory
+from copatch_rl.contracts import (
+    EpisodeRecord,
+    ErrorCode,
+    ExperimentGroup,
+    RunConfig,
+    TaskSpec,
+    Trajectory,
+)
 from copatch_rl.training.reward import Grade, reward_episode
 
 
@@ -98,8 +105,9 @@ class TrainingAdapter:
         group_id: str | None = None,
     ) -> RolloutGroup:
         """Sample G=4 independent trajectories with strict delivery/infra fault isolation."""
-        if task.split != "train" or config.mode != "local":
-            raise ValueError("GRPO sampling requires a Local Train task")
+        # mode selects the frozen workers; Stage 2 and Wave 4 supply the local trainable Main.
+        if task.split != "train" or config.experiment_group != ExperimentGroup.B4:
+            raise ValueError("GRPO sampling requires a B4 Train task")
         if type(group_size) is not int or group_size != 4:
             raise ValueError("Project GRPO requires four trajectories per group")
         if type(max_infra_retries) is not int or max_infra_retries < 0:

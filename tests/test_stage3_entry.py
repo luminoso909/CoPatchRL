@@ -7,6 +7,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from copatch_rl import cli
+
 
 def test_installed_batch_keeps_full_dev_and_uses_remote_only_for_b2(monkeypatch, tmp_path):
     entry = runpy.run_path(str(Path("scripts/run_stage3.py")))["main"]
@@ -16,10 +18,13 @@ def test_installed_batch_keeps_full_dev_and_uses_remote_only_for_b2(monkeypatch,
         for i in range(20)
     ]
     calls = []
+    probes = []
+    modes = []
     remote = SimpleNamespace(weights_sha256="digest")
 
     def run(all_tasks, **kw):
         assert all_tasks == tasks
+        modes.append((kw["config"].mode, kw["output_dir"], kw["sub_model"].name))
         calls.append((kw["only_instance_id"], kw["main_model"], kw["main_weights_sha256"]))
         return {"completed": 1, "total": 20, "summary": {"ungraded_tasks": []}}
 
@@ -35,7 +40,6 @@ def test_installed_batch_keeps_full_dev_and_uses_remote_only_for_b2(monkeypatch,
             t.instance_id: SimpleNamespace(test_patch="x") for t in tasks
         },
         load_training_settings=lambda _: SimpleNamespace(harness=None),
-        VLLMClient=lambda **kw: SimpleNamespace(count_tokens=lambda *_: 1),
         SSHMain=lambda *_: nullcontext(remote),
         make_container_grader=lambda *a, **kw: None,
         make_docker_workspace_factory=lambda **kw: None,
@@ -49,5 +53,22 @@ def test_installed_batch_keeps_full_dev_and_uses_remote_only_for_b2(monkeypatch,
     entry()
     assert not calls
     sys.argv.extend(["--remote-root", "/cloud", "--run", "b0", "b1", "b2"])
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-only")
+    monkeypatch.setenv("DEEPSEEK_MODEL", "fixture-worker")
+    monkeypatch.setattr(cli.VLLMClient, "count_tokens", lambda self, *_: probes.append(self.name))
     entry()
-    assert calls == [("1", None, None), ("1", None, None), ("1", remote, "digest")]
+    assert not probes
+    assert modes[0] == ("hybrid", Path("artifacts/stage3-deepseek/b0"), "fixture-worker")
+    expected = [("1", None, None), ("1", None, None), ("1", remote, "digest")]
+    assert calls == expected
+    calls.clear()
+    modes.clear()
+    model = "Qwen/Qwen2.5-Coder-14B-Instruct-AWQ"
+    sys.argv.extend(["--sub-model", model])
+    with pytest.raises(ValueError, match="--sub vllm"):
+        entry()
+    sys.argv.extend(["--sub", "vllm"])
+    entry()
+    assert modes[0] == ("local", Path("artifacts/stage3/b0"), model)
+    assert probes == [model]
+    assert calls == expected

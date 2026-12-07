@@ -41,9 +41,9 @@ def test_single_task_batches_keep_full_identity_and_resume(
         patch = PatchArtifact(
             instance_id=task.instance_id,
             base_commit=task.base_commit,
-            patch_text="",
+            patch_text="broken candidate" if task.instance_id == "second" else "",
             patch_sha256="fixture",
-            is_empty=True,
+            is_empty=task.instance_id != "second",
             apply_verified=True,
         )
         return SimpleNamespace(
@@ -68,7 +68,7 @@ def test_single_task_batches_keep_full_identity_and_resume(
             instance_id=patch.instance_id,
             base_commit=patch.base_commit,
             patch_sha256=patch.patch_sha256,
-            status="EMPTY_PATCH",
+            status="EMPTY_PATCH" if patch.is_empty else "CANDIDATE_ERROR",
         )
 
     monkeypatch.setattr(pipelines, "run_episode", fake_episode)
@@ -103,3 +103,6 @@ def test_single_task_batches_keep_full_identity_and_resume(
     assert full["run_identity"]["task_ids_sha256"] == pipelines.task_list_sha256(tasks)
     assert full["completed"] == 2
     assert full["summary"]["valid_grade_coverage"] == 1.0
+    assert full["summary"]["candidate_error_count"] == 1
+    assert full["summary"]["infra_error_count"] == 0
+    assert full["summary"]["mean_f2p_rate"] == 0.0

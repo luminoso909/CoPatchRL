@@ -314,10 +314,20 @@ def main_logprobs(model: nn.Module, turn: MainGeneration) -> torch.Tensor:
     return torch.log_softmax(scores, dim=-1).gather(1, target).squeeze(1)
 
 
+@torch.no_grad()
 def ref_main_logprobs(model: PeftModel, turn: MainGeneration) -> torch.Tensor:
-    """Compute frozen reference policy pi_ref logprobs via disable_adapter() (0 GB extra VRAM)."""
-    with torch.no_grad(), model.disable_adapter():
+    """Score with the frozen B3 LoRA, or the frozen merged base in legacy runs."""
+    if "b3_ref" not in model.peft_config:
+        with model.disable_adapter():
+            return main_logprobs(model, turn)
+
+    previous = model.active_adapter
+    try:
+        # PEFT makes the active adapter trainable unless inference_mode is explicit.
+        model.set_adapter("b3_ref", inference_mode=True)
         return main_logprobs(model, turn)
+    finally:
+        model.set_adapter(previous, inference_mode=previous == "b3_ref")
 
 
 def schulman_kl(current_logprobs: torch.Tensor, ref_logprobs: torch.Tensor) -> torch.Tensor:

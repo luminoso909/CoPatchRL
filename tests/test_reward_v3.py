@@ -57,6 +57,17 @@ def _grade(
     )
 
 
+def test_partial_execution_retains_round_without_topology_credit() -> None:
+    turn = _valid_turn(1, 3, 2, 3)
+    full = turn.model_copy(update={"completed_roles": turn.roles})
+    partial = full.model_copy(update={"turn": 2, "completed_roles": turn.roles[:-1]})
+    grade = compute_episode_reward([full, partial], _grade(0, 5), Difficulty.MEDIUM)
+    assert grade is not None
+    assert grade.per_turn_topo[0] > 0 and grade.per_turn_topo[1] == 0
+    assert grade.per_turn_s_complex[1] is None
+    assert grade.r_topo == grade.per_turn_topo[0] / 2
+
+
 def test_v3_section_6_2_reference_table_scenarios() -> None:
     """Verify all 7 scenarios in docs/项目总体方案_v3.md Section 6.2 (Medium, N_max=4, 5 F2P)."""
     diff = Difficulty.MEDIUM
@@ -186,3 +197,15 @@ def test_empty_pass_to_pass_and_fault_isolation() -> None:
 
     # Confirm Easy/Medium/Hard caps
     assert DIFFICULTY_NODE_CAP == {Difficulty.EASY: 3, Difficulty.MEDIUM: 4, Difficulty.HARD: 5}
+
+
+def test_candidate_error_settles_without_inventing_test_counts():
+    grade = GraderResult(
+        instance_id="repo__1", base_commit="abc", patch_sha256="sha1", status="CANDIDATE_ERROR"
+    )
+    assert grade.scored and not grade.resolved and grade.f2p_passed is None
+    with pytest.raises(ValueError, match="must not include test counts"):
+        GraderResult.model_validate({**grade.model_dump(), "f2p_passed": 0})
+    reward = compute_episode_reward([_valid_turn(1, 3, 2, 3)], grade, Difficulty.MEDIUM)
+    assert reward is not None and reward.r_code == reward.r_turn == 0
+    assert reward.total == reward.r_topo

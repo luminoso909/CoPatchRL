@@ -4,12 +4,11 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 from pathlib import Path
 
+from copatch_rl.cli import add_sub_arguments, load_sub_backend, worker_output_dir
 from copatch_rl.execution.grader import load_grader_extras, make_container_grader
-from copatch_rl.models.project import CompatibleAPI, DeepSeek, VLLMClient
 from copatch_rl.pipelines import (
     load_tasks_jsonl,
     make_docker_workspace_factory,
@@ -33,15 +32,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--config", type=Path, default=Path("configs/training.toml"))
     parser.add_argument("--base-model", type=Path, required=True, help="Local Qwen3-1.7B path.")
-    parser.add_argument("--output-dir", type=Path, default=Path("artifacts/stage2_preflight"))
+    parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--repo-cache-dir", type=Path, default=Path("workspaces/repo_cache"))
-    parser.add_argument("--workspaces-dir", type=Path, default=Path("workspaces/stage2"))
-    parser.add_argument("--sub", choices=["vllm", "deepseek", "api"], default="vllm")
-    parser.add_argument(
-        "--vllm-url",
-        default=os.getenv("COPATCH_VLLM_BASE_URL", "http://127.0.0.1:8000/v1"),
-    )
-    parser.add_argument("--sub-model", default=os.getenv("COPATCH_VLLM_MODEL", "Qwen/Qwen3-8B-AWQ"))
+    parser.add_argument("--workspaces-dir", type=Path)
+    add_sub_arguments(parser)
     parser.add_argument("--device", choices=["auto", "cpu", "cuda", "mps"], default="cuda")
     parser.add_argument("--pull-if-missing", action="store_true")
     parser.add_argument("--grade-timeout", type=int, default=300)
@@ -51,21 +45,17 @@ def main(argv: list[str] | None = None) -> int:
         help="Keep settled repo/base_repo trees on disk instead of reclaiming.",
     )
     args = parser.parse_args(argv)
+    args.output_dir = args.output_dir or worker_output_dir("artifacts/stage2_preflight", args.sub)
 
     tasks = load_tasks_jsonl(args.tasks)
     extras = load_grader_extras(args.grader_extras)
     settings = load_training_settings(args.config)
 
-    if args.sub == "vllm":
-        sub_model = VLLMClient(base_url=args.vllm_url, model=args.sub_model)
-    elif args.sub == "deepseek":
-        sub_model = DeepSeek()
-    else:
-        sub_model = CompatibleAPI.from_env()
+    sub_model = load_sub_backend(args)
 
     ws_factory = make_docker_workspace_factory(
         repo_cache_dir=args.repo_cache_dir,
-        workspaces_dir=args.workspaces_dir,
+        workspaces_dir=args.workspaces_dir or worker_output_dir("workspaces/stage2", args.sub),
         pull_if_missing=args.pull_if_missing,
     )
     grader = make_container_grader(

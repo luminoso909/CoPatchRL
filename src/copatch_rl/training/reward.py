@@ -32,8 +32,10 @@ def compute_code_reward(
     grade: GraderResult,
 ) -> tuple[float, float, float, bool, bool] | None:
     """Return (r_code, r_f2p, r_p2p, resolved, no_regression_tests) or None on fault."""
-    if grade.status in ("DELIVERY_FAULT", "INFRA_ERROR"):
+    if not grade.scored:
         return None
+    if grade.status == "CANDIDATE_ERROR":
+        return (0.0, 0.0, 0.0, False, grade.no_regression_tests)
     if grade.status == "EMPTY_PATCH":
         return (0.0, 0.0, 1.0, False, False)
 
@@ -72,6 +74,10 @@ def compute_turn_topo_reward(
         if turn.error_type not in FORMAT_PENALTIES:
             raise ValueError(f"Invalid turn missing recognized error_type: {turn.error_type!r}")
         return (FORMAT_PENALTIES[turn.error_type], None)
+
+    # Keep the attempted round in the denominator, without rewarding an unexecuted plan.
+    if turn.completed_roles is not None and len(turn.completed_roles) < turn.num_nodes:
+        return (0.0, None)
 
     n_max = DIFFICULTY_NODE_CAP[difficulty]
     s_complex = compute_s_complex(turn.num_nodes, turn.num_edges, turn.num_steps, n_max)

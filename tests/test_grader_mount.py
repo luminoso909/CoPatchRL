@@ -50,3 +50,26 @@ def test_grader_mount_is_readable_inside_private_parent() -> None:
     )
     assert len(checked) == 1
     assert not checked[0].exists()
+
+
+def test_tester_runs_same_script_in_fresh_container_scratch(tmp_path, monkeypatch) -> None:
+    from copatch_rl.contracts import TesterStatus
+    from copatch_rl.execution import project
+
+    ws = object.__new__(project.RepoWorkspace)
+    ws.repo, ws.base_repo = tmp_path / "candidate", tmp_path / "base"
+    ws.tmp_dir = tmp_path / "private"
+    ws.use_docker, ws.image_tag, ws._runner = True, "test-image", None
+    calls = []
+
+    def docker(command, repo, scratch, **kwargs):
+        assert scratch is None and kwargs["readonly_repo"]
+        calls.append((repo, command))
+        return CheckResult(1, "AssertionError")
+
+    monkeypatch.setattr(project, "run_in_docker", docker)
+    script = "assert False"
+    result = project.run_tester_verification(ws, repro_script=script)
+    assert result.status == TesterStatus.REPRO_FAILED_ON_CANDIDATE
+    assert calls == [(repo, ["python", "-B", "-c", script]) for repo in (ws.base_repo, ws.repo)]
+    assert not ws.tmp_dir.exists()

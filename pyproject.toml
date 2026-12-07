@@ -4,7 +4,7 @@ version = "0.2.0"
 description = "Dynamic layered-DAG multi-agent reinforcement learning for repository patch generation"
 readme = "README.md"
 requires-python = ">=3.11,<3.12"
-dependencies = ["pydantic>=2.10,<3", "pyyaml>=6.0,<7"]
+dependencies = ["pydantic>=2.10,<3", "pyyaml>=6.0,<7", "tokenizers>=0.22,<1"]
 
 [project.scripts]
 copatch = "copatch_rl.cli:main"

@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import hashlib
 import http.client
 import json
 import os
+import warnings
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
+
+from tokenizers import Tokenizer
 
 from copatch_rl.contracts import MainGeneration
 
@@ -26,6 +30,7 @@ class Reply:
     model: str
     input_tokens: int
     output_tokens: int
+    prompt_cache_hit_tokens: int | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.model, str) or not self.model.strip():
@@ -390,7 +395,11 @@ class _ChatAPI:
             if not isinstance(content, str) or not content.strip():
                 raise ValueError("empty completion")
             return Reply(
-                content, result["model"], usage["prompt_tokens"], usage["completion_tokens"]
+                content,
+                result["model"],
+                usage["prompt_tokens"],
+                usage["completion_tokens"],
+                usage.get("prompt_cache_hit_tokens"),
             )
         except (KeyError, IndexError, TypeError, ValueError):
             raise RuntimeError(
@@ -408,7 +417,7 @@ class _ChatAPI:
 
 
 class VLLMClient(_ChatAPI):
-    """Frozen Qwen3-8B-AWQ worker client hosted by local/remote vLLM (deterministic T=0)."""
+    """Frozen Qwen worker client hosted by local/remote vLLM (deterministic T=0)."""
 
     def __init__(
         self,
@@ -464,15 +473,45 @@ class CompatibleAPI(_ChatAPI):
 
 
 class DeepSeek(_ChatAPI):
-    def __init__(self) -> None:
+    def __init__(self, *, json_output: bool = False) -> None:
+        self.json_output = json_output
         key = os.environ.get("DEEPSEEK_API_KEY")
         if not key:
             raise ValueError("DEEPSEEK_API_KEY is required for DeepSeek")
         super().__init__(
             "https://api.deepseek.com",
             key,
-            os.environ.get("DEEPSEEK_MODEL") or "deepseek-chat",
+            os.environ.get("DEEPSEEK_MODEL") or "deepseek-flash",
+        )
+
+        self._tokenizer = None
+        if self.name == "deepseek-flash" and json_output:
+            path = Path(
+                os.environ.get("COPATCH_DEEPSEEK_TOKENIZER")
+                or Path.home() / ".cache/copatch/deepseek_v4_tokenizer/tokenizer.json"
+            )
+            if path.is_file():
+                data = path.read_bytes()
+                if hashlib.sha256(data).hexdigest() != (
+                    "89085f12ef79460ac5f66d1119325ddfc694b4ab209d80bbd81d35f081dc9614"
+                ):
+                    raise ValueError(f"Unexpected official DeepSeek V4 tokenizer checksum: {path}")
+                self._tokenizer = Tokenizer.from_buffer(data)
+            else:
+                warnings.warn(f"DeepSeek tokenizer missing at {path}; reserving UTF-8 bytes.")
+
+    def count_tokens(self, system: str, user: str) -> int:
+        if self._tokenizer is None:
+            return len(system.encode()) + len(user.encode()) + 32
+        # The official tokenizer excludes chat/JSON framing (27–28 on the reference traces).
+        return 32 + sum(
+            len(self._tokenizer.encode(text, add_special_tokens=False).ids)
+            for text in (system, user)
         )
 
     def _payload(self, system: str, user: str, max_tokens: int) -> dict:
-        return {**super()._payload(system, user, max_tokens), "thinking": {"type": "disabled"}}
+        payload = super()._payload(system, user, max_tokens)
+        payload["thinking"] = {"type": "disabled"}
+        if self.json_output:
+            payload["response_format"] = {"type": "json_object"}
+        return payload

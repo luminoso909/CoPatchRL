@@ -76,6 +76,7 @@ source = { editable = "." }
 dependencies = [
     { name = "pydantic" },
     { name = "pyyaml" },
+    { name = "tokenizers" },
 ]
 
 [package.dev-dependencies]
@@ -93,6 +94,7 @@ train = [
 requires-dist = [
     { name = "pydantic", specifier = ">=2.10,<3" },
     { name = "pyyaml", specifier = ">=6.0,<7" },
+    { name = "tokenizers", specifier = ">=0.22,<1" },
 ]
 
 [package.metadata.requires-dev]

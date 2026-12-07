@@ -137,6 +137,7 @@ class TurnOutcome(ContractModel):
     num_edges: NonNegativeInt = 0
     num_steps: NonNegativeInt = 0
     roles: tuple[Role, ...] = ()
+    completed_roles: tuple[Role, ...] | None = None  # Older records contain only the planned DAG.
     tester_status: TesterStatus = TesterStatus.NOT_RUN
     early_stopped: bool = False
 
@@ -191,7 +192,7 @@ class GraderResult(ContractModel):
     base_commit: NonEmpty
     patch_sha256: NonEmpty
     image_tag: NonEmpty | None = None
-    status: Literal["GRADED", "EMPTY_PATCH", "DELIVERY_FAULT", "INFRA_ERROR"]
+    status: Literal["GRADED", "EMPTY_PATCH", "CANDIDATE_ERROR", "DELIVERY_FAULT", "INFRA_ERROR"]
     f2p_passed: NonNegativeInt | None = None
     f2p_total: PositiveInt | None = None
     p2p_passed: NonNegativeInt | None = None
@@ -199,6 +200,10 @@ class GraderResult(ContractModel):
     no_regression_tests: bool = False
     resolved: bool = False
     error_detail: str | None = None
+
+    @property
+    def scored(self) -> bool:
+        return self.status in ("GRADED", "EMPTY_PATCH", "CANDIDATE_ERROR")
 
     @model_validator(mode="after")
     def check_grade_counts(self) -> Self:
@@ -220,7 +225,7 @@ class GraderResult(ContractModel):
         else:
             if self.resolved:
                 raise ValueError(f"status {self.status!r} cannot be resolved=True")
-            if self.status in ("DELIVERY_FAULT", "INFRA_ERROR") and any(
+            if self.status in ("CANDIDATE_ERROR", "DELIVERY_FAULT", "INFRA_ERROR") and any(
                 value is not None for value in counts
             ):
                 raise ValueError(f"status {self.status!r} must not include test counts")

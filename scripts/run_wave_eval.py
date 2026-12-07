@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 from pathlib import Path
 
+from copatch_rl.cli import add_sub_arguments, load_sub_backend, worker_output_dir
 from copatch_rl.contracts import ExperimentGroup, RunConfig
 from copatch_rl.execution.grader import load_grader_extras, make_container_grader
-from copatch_rl.models.project import CompatibleAPI, DeepSeek, LocalQwen, VLLMClient
+from copatch_rl.models.project import CompatibleAPI, DeepSeek, LocalQwen
 from copatch_rl.pipelines import (
     load_tasks_jsonl,
     make_docker_workspace_factory,
@@ -31,13 +31,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--policy-version", required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--repo-cache-dir", type=Path, default=Path("workspaces/repo_cache"))
-    parser.add_argument("--workspaces-dir", type=Path, default=Path("workspaces/eval"))
-    parser.add_argument("--sub", choices=["vllm", "deepseek", "api"], default="vllm")
-    parser.add_argument(
-        "--vllm-url",
-        default=os.getenv("COPATCH_VLLM_BASE_URL", "http://127.0.0.1:8000/v1"),
-    )
-    parser.add_argument("--sub-model", default=os.getenv("COPATCH_VLLM_MODEL", "Qwen/Qwen3-8B-AWQ"))
+    parser.add_argument("--workspaces-dir", type=Path)
+    add_sub_arguments(parser)
     parser.add_argument(
         "--main-backend",
         choices=["none", "local", "deepseek", "api"],
@@ -78,12 +73,7 @@ def main(argv: list[str] | None = None) -> int:
     settings = load_training_settings(args.config)
     group = ExperimentGroup(args.group)
 
-    if args.sub == "vllm":
-        sub_model = VLLMClient(base_url=args.vllm_url, model=args.sub_model)
-    elif args.sub == "deepseek":
-        sub_model = DeepSeek()
-    else:
-        sub_model = CompatibleAPI.from_env()
+    sub_model = load_sub_backend(args)
 
     main_model = None
     if group not in (ExperimentGroup.B0, ExperimentGroup.B1):
@@ -103,7 +93,7 @@ def main(argv: list[str] | None = None) -> int:
 
     ws_factory = make_docker_workspace_factory(
         repo_cache_dir=args.repo_cache_dir,
-        workspaces_dir=args.workspaces_dir,
+        workspaces_dir=args.workspaces_dir or worker_output_dir("workspaces/eval", args.sub),
         pull_if_missing=args.pull_if_missing,
     )
     grader = make_container_grader(
@@ -113,7 +103,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     run_cfg = RunConfig(
         experiment_group=group,
-        mode="hybrid" if args.sub in ("deepseek", "api") else "local",
+        mode="hybrid"
+        if args.sub in ("deepseek", "api") or args.main_backend in ("deepseek", "api")
+        else "local",
         policy_version=args.policy_version,
         seed=args.seed,
     )

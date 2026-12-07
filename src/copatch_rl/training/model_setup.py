@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import torch
-from peft import LoraConfig, PeftModel, TaskType, get_peft_model
+from peft import LoraConfig, PeftModel, TaskType, get_peft_model, get_peft_model_state_dict
 from torch import nn
 from torch.optim import Optimizer
 from transformers import (
@@ -73,24 +73,34 @@ def attach_main_lora(
     return model
 
 
+def _lora_adapter_name(parameter_name: str) -> str | None:
+    parts = parameter_name.split(".")
+    for component, adapter in zip(parts, parts[1:]):
+        if component in {"lora_A", "lora_B", "lora_embedding_A", "lora_embedding_B"}:
+            return adapter
+    return None
+
+
 def trainable_main_parameters(model: PeftModel) -> tuple[nn.Parameter, ...]:
-    """Return trainable Main LoRA parameters after checking the frozen base."""
-    if not isinstance(model, PeftModel) or len(model.peft_config) != 1:
-        raise ValueError("Main must have exactly one PEFT LoRA adapter")
-    adapter_name, config = next(iter(model.peft_config.items()))
-    if not isinstance(config, LoraConfig):
+    """Return the policy LoRA parameters and reject trainable base or reference weights."""
+    if not isinstance(model, PeftModel):
+        raise ValueError("Main must be a PEFT model")
+    adapters = set(model.peft_config)
+    dual = adapters == {"default", "b3_ref"}
+    if not dual and len(adapters) != 1:
+        raise ValueError("Main requires one LoRA adapter or the default/b3_ref pair")
+    if not all(isinstance(config, LoraConfig) for config in model.peft_config.values()):
         raise ValueError("Main adapter must use LoRA")
 
-    lora_components = {"lora_A", "lora_B", "lora_embedding_A", "lora_embedding_B"}
+    policy = "default" if dual else next(iter(adapters))
     parameters = []
     for name, param in model.named_parameters():
+        is_policy = _lora_adapter_name(name) == policy
+        if dual and is_policy and not param.requires_grad:
+            raise ValueError(f"policy LoRA parameter is frozen: {name}")
         if param.requires_grad:
-            parts = name.split(".")
-            if not any(
-                part in lora_components and next_part == adapter_name
-                for part, next_part in zip(parts, parts[1:])
-            ):
-                raise ValueError(f"non-LoRA Main parameter is trainable: {name}")
+            if not is_policy:
+                raise ValueError(f"non-policy Main parameter is trainable: {name}")
             parameters.append(param)
     if not parameters:
         raise ValueError("Main has no trainable LoRA parameters")
@@ -117,23 +127,24 @@ def parameters_digest(named_params: Sequence[tuple[str, nn.Parameter]]) -> str:
 
 
 def reference_weights_digest(model: PeftModel) -> str:
-    """Hash all frozen base parameters so GRPO can verify pi_ref never mutates."""
-    frozen = [(name, param) for name, param in model.named_parameters() if not param.requires_grad]
+    """Hash the frozen base and, in dual mode, its B3 reference independent of adapter selection."""
+    if "b3_ref" in model.peft_config and "default" in model.peft_config:
+        frozen = [
+            (name, param)
+            for name, param in model.named_parameters()
+            if _lora_adapter_name(name) != "default"
+        ]
+    else:
+        frozen = [(n, p) for n, p in model.named_parameters() if not p.requires_grad]
     if not frozen:
         raise ValueError("Model has no frozen reference parameters")
     return parameters_digest(frozen)
 
 
-def load_main(
+def _load_qwen_base(
     model_path: Path,
-    *,
-    target_modules: Sequence[str],
-    rank: int = 8,
-    alpha: int = 16,
-    dropout: float = 0.0,
-    dtype: torch.dtype | None = None,
-) -> tuple[PeftModel, PreTrainedTokenizerBase]:
-    """Load a local Qwen base checkpoint and attach a fresh Main LoRA adapter."""
+    dtype: torch.dtype | None,
+) -> tuple[nn.Module, PreTrainedTokenizerBase]:
     path = Path(model_path).expanduser().resolve(strict=True)
     local_options = {"local_files_only": True, "trust_remote_code": False}
     config = AutoConfig.from_pretrained(path, **local_options)
@@ -149,6 +160,20 @@ def load_main(
         use_safetensors=True,
         **local_options,
     )
+    return base, tokenizer
+
+
+def load_main(
+    model_path: Path,
+    *,
+    target_modules: Sequence[str],
+    rank: int = 8,
+    alpha: int = 16,
+    dropout: float = 0.0,
+    dtype: torch.dtype | None = None,
+) -> tuple[PeftModel, PreTrainedTokenizerBase]:
+    """Load a local Qwen base checkpoint and attach a fresh Main LoRA adapter."""
+    base, tokenizer = _load_qwen_base(model_path, dtype)
     return attach_main_lora(
         base, target_modules=target_modules, rank=rank, alpha=alpha, dropout=dropout
     ), tokenizer
@@ -200,6 +225,44 @@ def prepare_grpo_from_b3(
             dtype=getattr(torch, options.dtype),
         )
     model.to(device=device)
+    optimizer = torch.optim.AdamW(trainable_main_parameters(model), lr=settings.grpo.learning_rate)
+    return model, tokenizer, optimizer
+
+
+def prepare_grpo_from_b3_lora(
+    settings: TrainingSettings,
+    base_model_path: Path,
+    b3_lora_path: Path,
+    *,
+    device: str = "cpu",
+) -> tuple[PeftModel, PreTrainedTokenizerBase, Optimizer]:
+    """Start policy and frozen reference from the same unmerged B3 LoRA on one raw base."""
+    path = Path(b3_lora_path).expanduser().resolve(strict=True)
+    options = {"local_files_only": True, "torch_device": "cpu"}
+    with torch.random.fork_rng(devices=[]):
+        torch.random.default_generator.manual_seed(settings.model.init_seed)
+        base, tokenizer = _load_qwen_base(base_model_path, getattr(torch, settings.model.dtype))
+        base.requires_grad_(False)
+        model = PeftModel.from_pretrained(
+            base, path, adapter_name="default", is_trainable=True, **options
+        )
+        model.load_adapter(path, adapter_name="b3_ref", is_trainable=False, **options)
+    model.to(device=device)
+    model.set_adapter("default")
+    for name, param in model.named_parameters():
+        if _lora_adapter_name(name) == "b3_ref":
+            param.requires_grad_(False)
+            param.grad = None
+
+    policy, reference = (
+        get_peft_model_state_dict(model, adapter_name=name, save_embedding_layers=False)
+        for name in ("default", "b3_ref")
+    )
+    if policy.keys() != reference.keys() or any(
+        not torch.equal(weight, reference[key]) for key, weight in policy.items()
+    ):
+        raise RuntimeError("B3 policy and reference LoRA weights differ at initialization")
+
     optimizer = torch.optim.AdamW(trainable_main_parameters(model), lr=settings.grpo.learning_rate)
     return model, tokenizer, optimizer
 

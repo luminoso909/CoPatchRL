@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import time
 from collections.abc import Iterator
@@ -12,6 +13,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from threading import Lock
 from typing import Literal, Protocol
+
+import yaml
 
 from copatch_rl import tools
 from copatch_rl.contracts import (
@@ -74,19 +77,23 @@ Hard DAG rules over the 5 roles (`searcher`, `planner`, `coder`, `reviewer`, `te
 - The final step must be a single `tester` node whose `ref` includes `coder`."""
 
 _TOOL_EXAMPLES = {
-    "Read": '{"tool":"Read","path":"src/example.py","offset":1,"limit":80}',
-    "Write": '{"tool":"Write","path":"src/example.py","content":"complete file contents"}',
-    "Edit": '{"tool":"Edit","path":"src/example.py","old_string":"exact unique text",'
+    "Read": '{"tool":"Read","path":"<observed path>","offset":1,"limit":25}',
+    "Write": '{"tool":"Write","path":"<target path>","content":"complete file contents"}',
+    "Edit": '{"tool":"Edit","path":"<observed path>","old_string":"exact unique text",'
     '"new_string":"replacement text"}',
     "Glob": '{"tool":"Glob","pattern":"**/*.py"}',
-    "Grep": '{"tool":"Grep","pattern":"regex","glob":"**/*.py"}',
+    "Grep": '{"tool":"Grep","pattern":"<symbol or error fragment from issue>","glob":"**/*.py"}',
     "Bash": '{"tool":"Bash","command":"pytest tests/test_example.py -q"}',
 }
 
 ROLE_PROMPTS: dict[Role, str] = {
     Role.SEARCHER: (
         "You are searcher (read-only code locator). "
-        "Locate relevant files, classes, functions, call chains, and existing tests. "
+        "Start with Grep in Python files for a named method definition (Class.method -> "
+        "def method) or a stable fragment of the error message. Follow imports and CLI "
+        "options to the implementation. Read around a hit. Stop once located. "
+        "Report observed path:line, symbol and what the coder should change. "
+        "If uncertain, give the best actual hits. Never invent a path. "
         'Finish with {"tool":"finish","report":"<concise findings>"}.'
     ),
     Role.PLANNER: (
@@ -96,7 +103,13 @@ ROLE_PROMPTS: dict[Role, str] = {
     ),
     Role.CODER: (
         "You are coder (sole repository patch author). "
-        "Apply minimal fixes directly with Edit or Write. Bash sees a read-only repository. "
+        "Start with Read around the path:line in intra_turn_refs. If missing, Grep for "
+        "the symbol and Read the hit. Use offset near the hit and limit 25. "
+        "Follow definitions past imports and argument parsing. Save a step for a minimal "
+        "Edit once you see the faulty logic. After a failed Edit, Read the current lines "
+        "and change the match. Never repeat failed arguments. Copy a short unique old_string, "
+        "including indentation after removing Read's 'number: ' prefixes. Write needs the "
+        "complete file and cannot overwrite files over 100 lines or 8192 bytes. Bash is read-only. "
         'Finish with {"tool":"finish","report":"<patch summary>"}.'
     ),
     Role.REVIEWER: (
@@ -122,7 +135,8 @@ def _worker_prompt(role: Role) -> str:
     return (
         ROLE_PROMPTS[role]
         + "\nReturn one JSON object per step. Use these exact top-level argument names. "
-        "Paths are repository-relative.\n" + "\n".join(examples)
+        "Replace placeholders with real values. Paths are repository-relative.\n"
+        + "\n".join(examples)
     )
 
 
@@ -149,6 +163,10 @@ class GRPOMainModel(Model, Protocol):
 
 class BudgetExhausted(RuntimeError):
     """Unified per-task token budget or wall-clock timeout was reached."""
+
+
+class DownstreamBudget(BudgetExhausted):
+    """This node yields the rest of the turn's budget to later code and test nodes."""
 
 
 @dataclass(frozen=True)
@@ -249,14 +267,22 @@ class EpisodeRunResult:
     prior_roles_by_turn: tuple[tuple[Role, ...], ...] = ()
 
 
-def json_object(text: str) -> dict[str, object]:
+def _first_action(text: str) -> tuple[dict[str, object], int]:
+    """Only the first action can run before the worker sees fresh tool feedback."""
     cleaned = text.strip()
     if cleaned.startswith("```") and cleaned.endswith("```"):
         cleaned = cleaned.partition("\n")[2].removesuffix("```").strip()
-    value = json.loads(cleaned)
+    decoder = json.JSONDecoder()
+    value, end = decoder.raw_decode(cleaned)
     if not isinstance(value, dict):
         raise ValueError("Expected a JSON object.")
-    return value
+    skipped = 0
+    while cleaned := cleaned[end:].lstrip():
+        extra, end = decoder.raw_decode(cleaned)
+        if not isinstance(extra, dict) or "tool" not in extra:
+            raise ValueError("Expected another tool action.")
+        skipped += 1
+    return value, skipped
 
 
 def build_issue_card(public_task: PublicTaskSpec, *, max_chars: int = 4000) -> dict[str, str]:
@@ -294,6 +320,7 @@ class Journal:
         self.completion_tokens = 0
         self._inflight_reserved = 0
         self._inflight_calls = 0
+        self.completed_roles: set[Role] = set()
         self._started_monotonic = time.monotonic()
         self._lock = Lock()
 
@@ -312,6 +339,12 @@ class Journal:
             if kind == "model":
                 self.prompt_tokens += int(fields["input_tokens"])  # type: ignore[arg-type]
                 self.completion_tokens += int(fields["output_tokens"])  # type: ignore[arg-type]
+            elif kind in {"sub_finish", "sub_step_cap"} or (
+                kind == "sub_budget_yield" and fields["model_calls"]
+            ):
+                self.completed_roles.add(Role(fields["role"]))
+            elif kind == "tester_verify" and fields["status"] != TesterStatus.NOT_RUN:
+                self.completed_roles.add(Role.TESTER)
 
     def rebuild_index(self) -> None:
         if not self.path.exists():
@@ -350,6 +383,8 @@ class Journal:
         *,
         max_output_tokens: int,
         concurrent_siblings: int = 1,
+        protected_tokens: int = 0,
+        role: str = "main",
     ) -> Iterator[int]:
         """Atomically reserve estimated input + granted output budget across concurrent calls."""
         if max_output_tokens < 1 or concurrent_siblings < 1:
@@ -358,21 +393,31 @@ class Journal:
             raise BudgetExhausted("per-task wall-clock timeout reached")
         input_est = estimate_prompt_tokens(model, system, prompt)
         with self._lock:
-            available = (
-                self.task_token_budget
-                - (self.prompt_tokens + self.completion_tokens)
-                - self._inflight_reserved
-            )
+            remaining = self.task_token_budget - self.prompt_tokens - self.completion_tokens
+            inflight = self._inflight_reserved
+            available = remaining - inflight - protected_tokens
             unreserved_siblings = max(1, concurrent_siblings - self._inflight_calls)
             slot = available // unreserved_siblings
             output_limit = min(max_output_tokens, slot - input_est)
             if output_limit < 1 and unreserved_siblings > 1:
                 output_limit = min(max_output_tokens, available - input_est)
-            if output_limit < 1:
-                raise BudgetExhausted("unified per-task token budget exhausted")
-            reserved = input_est + output_limit
-            self._inflight_reserved += reserved
-            self._inflight_calls += 1
+            if output_limit > 0:
+                reserved = input_est + output_limit
+                self._inflight_reserved += reserved
+                self._inflight_calls += 1
+        self.add(
+            "budget_admission",
+            role=role,
+            input_estimate=input_est,
+            remaining=remaining,
+            inflight=inflight,
+            protected=protected_tokens,
+            output_limit=max(0, output_limit),
+        )
+        if output_limit < 1:
+            if protected_tokens:
+                raise DownstreamBudget("reserved for downstream code and verification")
+            raise BudgetExhausted("unified per-task token budget exhausted")
         try:
             yield output_limit
         finally:
@@ -504,6 +549,7 @@ class EpisodeMemory:
         self.latest_reports: dict[Role, str] = {}
         self.role_memory: dict[Role, list[str]] = {}
         self.views: list[dict[str, object]] = []
+        self.tester_repro: SubAgentOutput | None = None
         self._lock = Lock()
 
     def prior_roles(self) -> frozenset[Role]:
@@ -591,6 +637,69 @@ def _step_limit_for_role(role: Role, settings: HarnessSettings) -> int:
     return int(getattr(limits, role.value))
 
 
+def _search_hits(history: list[dict[str, str]]) -> str:
+    """Supply observed locations when the searcher gives none."""
+    hits = []
+    for entry in reversed(history):
+        tool = entry.get("tool", "").lower()
+        lines = entry.get("output", "").splitlines()
+        if tool == "read" and lines:
+            hits.append(f"{entry['path']}:{lines[0]}")
+        elif tool == "grep":
+            hits.extend(lines[:3])
+    return "\n".join(dict.fromkeys(line[:180] for line in hits))[:600]
+
+
+def _worker_history(history: list[dict[str, str]]) -> list[dict[str, str]]:
+    """Keep the latest source available for Edit retries until the workspace changes."""
+    compact = []
+    sources_left = 2
+    for entry in reversed(history):
+        tool = entry.get("tool", "").strip().lower()
+        key = "output" if "output" in entry else "error"
+        text = entry[key]
+        limit = 900 if not compact else 180
+        if key == "output" and tool == "read" and sources_left:
+            limit = 3000 if sources_left == 2 else 600
+            sources_left -= 1
+        if key == "output" and tool in {"edit", "write"}:
+            sources_left = 0
+        if len(text) > limit:
+            # Include the end of command output, where pytest reports failures.
+            if tool == "bash":
+                half = limit // 2
+                text = text[:half] + "\n[truncated]\n" + text[-half:]
+            else:
+                text = text[:limit] + "\n[truncated]"
+        compact.append({**entry, key: text})
+    return compact[::-1]
+
+
+class _WorkerText(yaml.SafeDumper):
+    """Keep multiline issue text and references readable."""
+
+    def represent_str(self, value: str) -> yaml.ScalarNode:
+        value = value.replace("\r\n", "\n")
+        return self.represent_scalar(
+            "tag:yaml.org,2002:str", value, style="|" if "\n" in value else ""
+        )
+
+
+_WorkerText.add_representer(str, _WorkerText.represent_str)
+
+
+def _step_text(entry: dict[str, str]) -> str:
+    key = "error" if "error" in entry else "output"
+    header = " ".join(f"{k}={v}" for k, v in entry.items() if k != key)
+    text = entry[key]
+    if key == "error":
+        return f"{header} error\n{text}"
+    if entry.get("tool", "").lower() == "read":
+        header += f" start_line={entry.get('offset', '1')}"
+        text = re.sub(r"(?m)^\d+: ", "", text)
+    return f"{header} {key}\n```\n{text}\n```"
+
+
 def _run_sub_agent(
     *,
     node: DAGNode,
@@ -603,6 +712,7 @@ def _run_sub_agent(
     turn_reports: dict[Role, str],
     settings: HarnessSettings,
     concurrent_siblings: int = 1,
+    protected_tokens: int = 0,
     active_siblings_counter: tuple[Lock, list[int]] | None = None,
 ) -> SubAgentOutput:
     """Execute one sub-agent node inside a bounded short-step ReAct loop."""
@@ -617,42 +727,74 @@ def _run_sub_agent(
         "turn": turn,
         "role": role.value,
         "issue": issue_card,
-        "allowed_tools": sorted(tools.allowed_tools(role)),
         "intra_turn_refs": intra_refs,
         "cross_turn_refs": cross_refs,
         "self_memory": memory.self_memory(role),
         "previous_view": memory.worker_shared_view(),
         "diff_stat": workspace.diff_stat(),
-        "history": [],
     }
 
-    system = _worker_prompt(role)
+    prefix = yaml.dump(state, Dumper=_WorkerText, allow_unicode=True, sort_keys=False, width=4096)
+    seen: set[str] = set()
+    normal_system = _worker_prompt(role)
     max_steps = _step_limit_for_role(role, settings)
     history: list[dict[str, str]] = []
-    last_text = ""
+    patch = ""
+    stop_reason = "step limit"
 
     for inner_step in range(1, max_steps + 1):
-        state["inner_step"] = inner_step
-        state["inner_steps_left"] = max_steps - inner_step + 1
-        state["history"] = history[-6:]
-        prompt = json.dumps(state, ensure_ascii=False)
+        steps = "\n".join(_step_text(entry) for entry in _worker_history(history))
+        remaining = max_steps - inner_step + 1
+        delivery_tools = ()
+        if role == Role.TESTER and remaining == 1:
+            delivery_tools = ("finish",)
+        if role == Role.CODER and (remaining == 1 or (remaining == 2 and not patch)):
+            delivery_tools = ("Edit", "Write", "finish")
+        system = normal_system
+        if delivery_tools:
+            system = (
+                ROLE_PROMPTS[role]
+                + "\nDelivery step. Return a single JSON action. Available now: "
+                + ", ".join(delivery_tools)
+                + ". If blocked, finish with the specific reason.\n"
+                + "\n".join(_TOOL_EXAMPLES[k] for k in delivery_tools if k != "finish")
+            )
+        prompt = (
+            f"{prefix}\n## Steps\n{steps}\ninner_step={inner_step} inner_steps_left={remaining}"
+        )
+        if role == Role.SEARCHER and inner_step == max_steps:
+            prompt += "\nFinish now. Give the coder observed path:line and the fix site."
         if active_siblings_counter is not None:
             counter_lock, counter_val = active_siblings_counter
             with counter_lock:
                 live_siblings = max(1, counter_val[0])
         else:
             live_siblings = concurrent_siblings
-        with journal.reserve_call(
-            sub_model,
-            system,
-            prompt,
-            max_output_tokens=settings.sub_max_tokens,
-            concurrent_siblings=live_siblings,
-        ) as limit:
-            (reply,) = journal.generate(sub_model, [(role.value, system, prompt)], limit)
-        last_text = reply.text.strip()
         try:
-            action = json_object(reply.text)
+            with journal.reserve_call(
+                sub_model,
+                system,
+                prompt,
+                max_output_tokens=settings.sub_max_tokens,
+                concurrent_siblings=live_siblings,
+                protected_tokens=protected_tokens,
+                role=role.value,
+            ) as limit:
+                (reply,) = journal.generate(sub_model, [(role.value, system, prompt)], limit)
+        except DownstreamBudget:
+            stop_reason = "downstream budget"
+            journal.add("sub_budget_yield", turn=turn, role=role.value, model_calls=inner_step - 1)
+            break
+        try:
+            action, skipped = _first_action(reply.text)
+            if skipped:
+                journal.add(
+                    "extra_actions_skipped",
+                    turn=turn,
+                    role=role.value,
+                    inner_step=inner_step,
+                    count=skipped,
+                )
         except ValueError as exc:
             observation = f"Invalid JSON response: {exc}. Return a single valid JSON object."
             history.append({"step": str(inner_step), "error": observation})
@@ -662,19 +804,33 @@ def _run_sub_agent(
             continue
 
         tool_name = action.get("tool")
+        raw_repro = action.get("repro_script") if role == Role.TESTER else ""
+        repro_script = raw_repro if isinstance(raw_repro, str) else ""
+        # On the tester's finish-only step, a standalone script payload is unambiguous.
+        if (
+            delivery_tools == ("finish",)
+            and "tool" not in action
+            and not skipped
+            and repro_script.strip()
+        ):
+            tool_name = "finish"
         if isinstance(tool_name, str) and tool_name.strip().lower() == "finish":
             raw_report = action.get("report")
             report = raw_report.strip() if isinstance(raw_report, str) else ""
-            raw_repro = action.get("repro_script") if role == Role.TESTER else ""
-            repro_script = raw_repro if isinstance(raw_repro, str) else ""
+            if role == Role.SEARCHER and not re.search(r"\S+:\d+", report):
+                if hits := _search_hits(history):
+                    report = f"Unverified search hits:\n{hits}\n{report}".strip()
             regression_targets = (
                 _extract_tester_regression_targets(action) if role == Role.TESTER else None
             )
+            if role == Role.CODER and patch:
+                report = f"{report}\nCurrent workspace:\n{patch}".strip()
             journal.add(
                 "sub_finish",
                 turn=turn,
                 role=role.value,
                 inner_step=inner_step,
+                implicit_finish="tool" not in action,
                 report=report[:1000],
             )
             return SubAgentOutput(
@@ -684,8 +840,37 @@ def _run_sub_agent(
                 regression_targets=regression_targets,
             )
 
+        entry = {"step": str(inner_step), "tool": str(tool_name)}
+        for key in ("path", "pattern", "glob", "offset", "limit", "command"):
+            if key in action:
+                entry[key] = str(action[key])[:200]
+        name = str(tool_name).strip().lower()
+        if delivery_tools and name not in {key.lower() for key in delivery_tools}:
+            error = f"Delivery step accepts only {', '.join(delivery_tools)}."
+            journal.add("sub_error", turn=turn, role=role.value, inner_step=inner_step, error=error)
+            history.append({**entry, "error": error})
+            continue
+        if name in {"read", "glob", "grep", "bash"}:
+            request = json.dumps({**action, "tool": name}, sort_keys=True)
+            if request in seen:
+                error = "Duplicate request blocked. Change path or range, Edit, or finish."
+                journal.add(
+                    "duplicate_blocked",
+                    turn=turn,
+                    role=role.value,
+                    inner_step=inner_step,
+                    tool=str(tool_name),
+                    error=error,
+                )
+                history.append({**entry, "error": error})
+                continue
+            seen.add(request)
         try:
             output = tools.execute_tool(role, workspace, action)
+            if name in {"edit", "write"}:
+                seen.clear()
+                patch = workspace.diff_preview(workspace.diff_stat())
+                output = f"{output}\nCurrent workspace:\n{patch}"
             journal.add(
                 "tool_call",
                 turn=turn,
@@ -694,10 +879,9 @@ def _run_sub_agent(
                 tool=str(tool_name),
                 ok=True,
                 output_preview=output[:500],
+                output=output,
             )
-            history.append(
-                {"step": str(inner_step), "tool": str(tool_name), "output": output[:3000]}
-            )
+            history.append({**entry, "output": output})
         except (PermissionError, ValueError) as exc:
             journal.add(
                 "tool_call",
@@ -708,16 +892,34 @@ def _run_sub_agent(
                 ok=False,
                 error=str(exc),
             )
-            history.append({"step": str(inner_step), "tool": str(tool_name), "error": str(exc)})
+            history.append({**entry, "error": str(exc)})
 
-    fallback_report = last_text[:1000]
-    journal.add(
-        "sub_step_cap",
-        turn=turn,
-        role=role.value,
-        max_steps=max_steps,
-        fallback_report=fallback_report,
+    inspected = list(
+        dict.fromkeys(
+            f"{entry['path']}:{entry.get('offset', '1')}"
+            for entry in history
+            if entry.get("tool", "").lower() == "read" and "output" in entry
+        )
     )
+    fallback_report = f"Stopped at {stop_reason}."
+    if role == Role.CODER:
+        fallback_report += (
+            f" Current workspace:\n{patch or workspace.diff_preview(workspace.diff_stat())}"
+        )
+    if inspected:
+        fallback_report += f"\nRead: {', '.join(inspected)[-300:]}."
+    if history and "error" in history[-1]:
+        fallback_report += f"\nLast error: {history[-1]['error'][:200]}"
+    if role == Role.SEARCHER:
+        fallback_report = _search_hits(history) or "No source location found."
+    if stop_reason != "downstream budget":
+        journal.add(
+            "sub_step_cap",
+            turn=turn,
+            role=role.value,
+            max_steps=max_steps,
+            fallback_report=fallback_report,
+        )
     return SubAgentOutput(role=role, report=fallback_report)
 
 
@@ -737,9 +939,20 @@ def _execute_dag_turn(
     turn_reports: dict[Role, str] = {}
     tester_output: SubAgentOutput | None = None
 
+    turn_budget = max(0, journal.task_token_budget - journal.total_tokens_used)
+    # Two shares for the sole writer, one for verification. All unused shares carry forward.
+    weights = {Role.CODER: 2, Role.TESTER: int(memory.tester_repro is None)}
+    total_weight = sum(weights.get(node.agent, 1) for layer in dag.steps for node in layer.agents)
+    downstream = sum(weights.get(node.agent, 0) for layer in dag.steps for node in layer.agents)
     for layer in dag.steps:
+        downstream -= sum(weights.get(node.agent, 0) for node in layer.agents)
+        protected = turn_budget * downstream // total_weight
         if len(layer.agents) == 1:
             node = layer.agents[0]
+            if node.agent == Role.TESTER and memory.tester_repro is not None:
+                tester_output = memory.tester_repro
+                journal.add("tester_reuse", turn=turn, role=node.agent.value)
+                continue
             result = _run_sub_agent(
                 node=node,
                 turn=turn,
@@ -750,6 +963,7 @@ def _execute_dag_turn(
                 memory=memory,
                 turn_reports=turn_reports,
                 settings=settings,
+                protected_tokens=protected,
             )
             turn_reports[node.agent] = result.report
             if node.agent == Role.TESTER:
@@ -772,6 +986,7 @@ def _execute_dag_turn(
                         memory=memory,
                         turn_reports=turn_reports_snapshot,
                         settings=settings,
+                        protected_tokens=protected,
                         concurrent_siblings=len(layer.agents),
                         active_siblings_counter=(active_lock, active_count),
                     )
@@ -792,6 +1007,17 @@ def _execute_dag_turn(
         regression_targets=tester_output.regression_targets,
         regression_cmd=default_regression_cmd,
     )
+    # Reuse a check that reached regression, or a behavioral assertion still failing
+    # on the candidate. Retry generation after a broken script or invalid pytest target.
+    memory.tester_repro = None
+    if verification.status == TesterStatus.REGRESSION_FAILED or (
+        verification.status == TesterStatus.REPRO_FAILED_ON_CANDIDATE
+        and verification.base_result
+        and "AssertionError" in verification.base_result.output
+        and verification.candidate_result
+        and "AssertionError" in verification.candidate_result.output
+    ):
+        memory.tester_repro = tester_output
     journal.add(
         "tester_verify",
         turn=turn,
@@ -962,6 +1188,7 @@ def run_episode(
                 continue
 
             parsed_dag = validation.dag
+            journal.completed_roles.clear()
             try:
                 turn_reports, tester_status, tester_summary = _execute_dag_turn(
                     dag=parsed_dag,
@@ -988,6 +1215,9 @@ def run_episode(
                         num_edges=parsed_dag.num_edges,
                         num_steps=parsed_dag.num_steps,
                         roles=parsed_dag.roles,
+                        completed_roles=tuple(
+                            r for r in parsed_dag.roles if r in journal.completed_roles
+                        ),
                         tester_status=TesterStatus.NOT_RUN,
                         early_stopped=False,
                     )
@@ -1018,6 +1248,9 @@ def run_episode(
                     num_edges=parsed_dag.num_edges,
                     num_steps=parsed_dag.num_steps,
                     roles=parsed_dag.roles,
+                    completed_roles=tuple(
+                        r for r in parsed_dag.roles if r in journal.completed_roles
+                    ),
                     tester_status=tester_status,
                     early_stopped=early_stopped,
                 )

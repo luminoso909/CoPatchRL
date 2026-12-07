@@ -6,10 +6,10 @@ import subprocess
 from contextlib import nullcontext
 from pathlib import Path
 
+from copatch_rl.cli import add_sub_arguments, load_sub_backend, worker_output_dir
 from copatch_rl.contracts import ExperimentGroup, RunConfig
 from copatch_rl.execution.grader import load_grader_extras, make_container_grader
 from copatch_rl.manifest import FrozenManifest
-from copatch_rl.models.project import VLLMClient
 from copatch_rl.models.ssh_main import SSHMain
 from copatch_rl.pipelines import (
     load_tasks_jsonl,
@@ -29,9 +29,10 @@ def main() -> None:
     )
     parser.add_argument("--host", default="copatch-gpu")
     parser.add_argument("--remote-root", default=os.getenv("COPATCH_REMOTE_ROOT"))
-    parser.add_argument("--vllm-url", default="http://127.0.0.1:18000/v1")
-    parser.add_argument("--output-dir", type=Path, default=Path("artifacts/stage3"))
+    add_sub_arguments(parser, vllm_port=18000)
+    parser.add_argument("--output-dir", type=Path)
     args = parser.parse_args()
+    args.output_dir = args.output_dir or worker_output_dir("artifacts/stage3", args.sub)
     os.umask(0o077)
 
     tasks = load_tasks_jsonl(Path("grader_assets/tasks_dev.jsonl"))
@@ -71,8 +72,9 @@ def main() -> None:
     if "b2" in args.run and not args.remote_root:
         parser.error("B2 requires --remote-root or COPATCH_REMOTE_ROOT")
 
-    sub = VLLMClient(base_url=args.vllm_url)
-    sub.count_tokens("Ready", "Check")  # Fail before creating episodes if the tunnel is down.
+    sub = load_sub_backend(args)
+    if args.sub == "vllm":
+        sub.count_tokens("Ready", "Check")  # Fail early if the SSH tunnel is down.
     grade = make_container_grader(by_id, extras, timeout_s=300)
     factory = make_docker_workspace_factory(
         repo_cache_dir=Path("workspaces/repo_cache"),
@@ -87,6 +89,7 @@ def main() -> None:
                     only_instance_id=key,
                     config=RunConfig(
                         experiment_group=ExperimentGroup(group),
+                        mode="local" if args.sub == "vllm" else "hybrid",
                         policy_version="stage3-dev",
                         seed=42,
                     ),

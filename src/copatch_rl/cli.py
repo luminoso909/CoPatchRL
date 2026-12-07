@@ -56,6 +56,7 @@ def summarize_episodes(
             "episodes_total": 0,
             "total_tasks": 0,
             "graded_count": 0,
+            "candidate_error_count": 0,
             "valid_grade_coverage": 0.0,
             "resolved_count": 0,
             "resolved_rate_over_total": 0.0,
@@ -66,7 +67,7 @@ def summarize_episodes(
             "ungraded_tasks": [],
         }
 
-    graded = [ep for ep in episodes if ep.grade and ep.grade.status in ("GRADED", "EMPTY_PATCH")]
+    graded = [ep for ep in episodes if ep.grade and ep.grade.scored]
     ungraded_tasks: list[dict[str, str]] = []
     if expected_task_ids is not None:
         for iid in expected_task_ids:
@@ -75,7 +76,7 @@ def summarize_episodes(
                 ungraded_tasks.append({"instance_id": iid, "reason": "missing_episode"})
             elif ep.grade is None:
                 ungraded_tasks.append({"instance_id": iid, "reason": ep.ended_by.value})
-            elif ep.grade.status not in ("GRADED", "EMPTY_PATCH"):
+            elif not ep.grade.scored:
                 ungraded_tasks.append(
                     {
                         "instance_id": iid,
@@ -86,7 +87,7 @@ def summarize_episodes(
         for ep in episodes:
             if ep.grade is None:
                 ungraded_tasks.append({"instance_id": ep.instance_id, "reason": ep.ended_by.value})
-            elif ep.grade.status not in ("GRADED", "EMPTY_PATCH"):
+            elif not ep.grade.scored:
                 ungraded_tasks.append(
                     {
                         "instance_id": ep.instance_id,
@@ -109,7 +110,7 @@ def summarize_episodes(
 
     resolved_count = sum(1 for ep in graded if ep.grade is not None and ep.grade.resolved)
     f2p_rates = [
-        0.0 if ep.grade.status == "EMPTY_PATCH" else (ep.grade.f2p_passed / ep.grade.f2p_total)  # type: ignore[operator]
+        0.0 if ep.grade.status != "GRADED" else (ep.grade.f2p_passed / ep.grade.f2p_total)  # type: ignore[operator]
         for ep in graded
         if ep.grade is not None
     ]
@@ -187,6 +188,9 @@ def summarize_episodes(
         "episodes_total": total,
         "total_tasks": fixed_total,
         "graded_count": len(graded),
+        "candidate_error_count": sum(
+            1 for ep in graded if ep.grade and ep.grade.status == "CANDIDATE_ERROR"
+        ),
         "valid_grade_coverage": valid_coverage,
         "delivery_fault_count": delivery_faults,
         "infra_error_count": infra_errors,
@@ -227,15 +231,40 @@ def summarize_episodes(
     }
 
 
-def _load_sub_backend(args: argparse.Namespace) -> Model:
+def add_sub_arguments(
+    parser: argparse.ArgumentParser, *, local: bool = False, vllm_port: int = 8000
+) -> None:
+    choices = ["deepseek", "vllm", "api"]
+    if local:
+        choices.append("local")
+    parser.add_argument(
+        "--sub",
+        choices=choices,
+        default="deepseek",
+        help="Frozen worker (default: DeepSeek via DEEPSEEK_MODEL and DEEPSEEK_API_KEY).",
+    )
+    parser.set_defaults(vllm_port=vllm_port)
+    parser.add_argument("--vllm-url", help="Local endpoint for --sub vllm.")
+    parser.add_argument("--sub-model", help="Model for --sub vllm or --sub local.")
+
+
+def load_sub_backend(args: argparse.Namespace) -> Model:
+    if args.sub in ("deepseek", "api"):
+        if args.vllm_url or args.sub_model:
+            raise ValueError("For local vLLM options, specify --sub vllm explicitly.")
+        return DeepSeek(json_output=True) if args.sub == "deepseek" else CompatibleAPI.from_env()
+    model = args.sub_model or os.getenv("COPATCH_VLLM_MODEL", "Qwen/Qwen3-8B-AWQ")
     if args.sub == "vllm":
-        return VLLMClient(base_url=args.vllm_url, model=args.sub_model)
-    if args.sub == "deepseek":
-        return DeepSeek()
-    if args.sub == "api":
-        return CompatibleAPI.from_env()
-    data = args.data_dir.expanduser()
-    return LocalQwen(data / args.sub_model, args.device)
+        url = args.vllm_url or os.getenv(
+            "COPATCH_VLLM_BASE_URL", f"http://127.0.0.1:{args.vllm_port}/v1"
+        )
+        return VLLMClient(base_url=url, model=model)
+    return LocalQwen(args.data_dir.expanduser() / model, args.device)
+
+
+def worker_output_dir(base: str, backend: str) -> Path:
+    """Keep the original vLLM run directories available for explicit local resumes."""
+    return Path(base if backend == "vllm" else f"{base}-{backend}")
 
 
 def _cmd_run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
@@ -260,7 +289,7 @@ def _cmd_run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         image_tag=args.image,
         use_docker=True,
     )
-    sub = _load_sub_backend(args)
+    sub = load_sub_backend(args)
     main_model: Model | None = None
     if group not in (ExperimentGroup.B0, ExperimentGroup.B1):
         data = args.data_dir.expanduser()
@@ -443,12 +472,7 @@ def build_parser() -> argparse.ArgumentParser:
     issue_group.add_argument("--issue-file", type=Path, help="Read issue text from a UTF-8 file.")
     run_p.add_argument("--instance-id", help="Optional task instance identifier.")
     run_p.add_argument("--group", choices=[g.value for g in ExperimentGroup], default="b0")
-    run_p.add_argument("--sub", choices=["vllm", "deepseek", "api", "local"], default="vllm")
-    run_p.add_argument(
-        "--vllm-url",
-        default=os.getenv("COPATCH_VLLM_BASE_URL", "http://127.0.0.1:8000/v1"),
-    )
-    run_p.add_argument("--sub-model", default=os.getenv("COPATCH_VLLM_MODEL", "Qwen/Qwen3-8B-AWQ"))
+    add_sub_arguments(run_p, local=True)
     run_p.add_argument("--main-model", type=Path, help="Path to Main Qwen3-1.7B checkpoint.")
     run_p.add_argument("--adapter", type=Path, help="Optional unmerged PEFT LoRA adapter path.")
     run_p.add_argument(

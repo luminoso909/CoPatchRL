@@ -16,6 +16,7 @@ import time
 import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from difflib import get_close_matches
 from pathlib import Path, PureWindowsPath
 from threading import Lock
 
@@ -25,6 +26,17 @@ _CACHE_DIR_NAMES = frozenset({"__pycache__", ".pytest_cache", ".mypy_cache", ".r
 _CACHE_SUFFIXES = frozenset({".pyc", ".pyo"})
 _TRANSIENT_GIT_REFS = ("FETCH_HEAD", "ORIG_HEAD", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD")
 _MAX_OUTPUT_BYTES = 16_384
+_MAX_OVERWRITE_LINES = 100
+_MAX_OVERWRITE_BYTES = 8192
+HYDRA_GENERATED = tuple(
+    f"hydra/grammar/gen/{name}.py"
+    for name in (
+        "OverrideLexer",
+        "OverrideParser",
+        "OverrideParserListener",
+        "OverrideParserVisitor",
+    )
+)
 
 
 class SandboxError(RuntimeError):
@@ -183,7 +195,7 @@ def _assert_standalone_git_dir(repo_dir: Path) -> Path:
     return expected_git_dir
 
 
-def sanitize_git_history(repo_dir: Path, base_commit: str) -> str:
+def sanitize_git_history(repo_dir: Path, base_commit: str, *, hydra_image: bool = False) -> str:
     """Detach HEAD at base_commit and purge all branches, tags, reflogs, and unreachable objects.
 
     Prevents sub-agents from inspecting future commits or PR solutions inside prebuilt SWE images.
@@ -194,9 +206,22 @@ def sanitize_git_history(repo_dir: Path, base_commit: str) -> str:
     full_sha = _git_checked(repo_dir, ["rev-parse", "--verify", f"{base_commit}^{{commit}}"])
     commit_sha = full_sha.decode("utf-8").strip()
 
+    clean = ["clean", "-fdx"]
+    # Hydra ships its ANTLR runtime modules as ignored files in the task image.
+    if hydra_image and _git_checked(repo_dir, ["rev-parse", "HEAD"]).decode().strip() == commit_sha:
+        for name in HYDRA_GENERATED:
+            path = repo_dir / name
+            if not path.is_file() or path.resolve() != repo_dir.resolve() / name:
+                continue
+            with path.open("rb") as stream:
+                generated = stream.readline(256)
+            if not generated.startswith(b"# Generated from ") or b" by ANTLR " not in generated:
+                continue
+            if _run_git(repo_dir, ["check-ignore", "-q", "--", name]).returncode == 0:
+                clean.extend(["-e", "/" + name])
     _git_checked(repo_dir, ["checkout", "--detach", "--force", commit_sha])
     _git_checked(repo_dir, ["reset", "--hard", commit_sha])
-    _git_checked(repo_dir, ["clean", "-fdx"])
+    _git_checked(repo_dir, clean)
 
     refs_raw = _git_checked(repo_dir, ["for-each-ref", "--format=%(refname)"])
     for ref in refs_raw.decode("utf-8").splitlines():
@@ -267,6 +292,9 @@ def _allowed_repo_files(repo_dir: Path) -> list[str]:
         rel = entry.decode("utf-8")
         if _is_cache_path(rel):
             continue
+        # A candidate edit to .gitignore must not export image-built parser modules.
+        if rel in HYDRA_GENERATED and not _git_checked(repo_dir, ["ls-files", "--", rel]):
+            continue
         full = repo_dir / rel
         if not full.exists() or full.is_symlink():
             continue
@@ -314,7 +342,7 @@ def _container_state(name: str, failure: str) -> dict:
 def run_in_docker(
     command: list[str],
     repo_dir: Path,
-    tmp_dir: Path,
+    tmp_dir: Path | None,
     *,
     image: str,
     timeout: int = 120,
@@ -337,7 +365,10 @@ def run_in_docker(
         f"--memory-swap={memory}",
     ]
     repo_source = str(repo_dir.resolve()).replace('"', '""')
-    tmp_source = str(tmp_dir.resolve()).replace('"', '""')
+    scratch = []
+    if tmp_dir is not None:
+        source = str(tmp_dir.resolve()).replace('"', '""')
+        scratch = ["--mount", f'type=bind,"source={source}",target=/tmp']
     ro_flag = ",readonly" if readonly_repo else ""
     argv = [
         "docker",
@@ -345,11 +376,13 @@ def run_in_docker(
         "--name",
         name,
         *isolation,
+        # Match the owner of the private checkout, including files created under umask 077.
+        f"--user={os.getuid()}:{os.getgid()}",
+        "--env=HOME=/tmp",
         "--workdir=/testbed",
         "--mount",
         f'type=bind,"source={repo_source}",target=/testbed{ro_flag}',
-        "--mount",
-        f'type=bind,"source={tmp_source}",target=/tmp',
+        *scratch,
         "--env=PYTHONDONTWRITEBYTECODE=1",
         "--env=PYTHONPATH=/testbed",
         "--env=CONDA_DEFAULT_ENV=testbed",
@@ -447,6 +480,32 @@ def verify_docker_image_available(image_tag: str, *, timeout: int = 15) -> None:
         )
 
 
+def _edit_context(lines: list[str], index: int) -> str:
+    start = max(0, min(index - 3, len(lines) - 8))
+    end = min(start + 8, len(lines))
+    while end - start > 1 and len("\n".join(lines[start:end])) > 600:
+        if index - start > end - index - 1:
+            start += 1
+        else:
+            end -= 1
+    snippet = _bounded("\n".join(lines[start:end]), 600)
+    return f"Source from line {start + 1}:\n```\n{snippet}\n```"
+
+
+def _edit_hint(source: str, old: str) -> str:
+    # Approximate locations are for display only. Edits always require an exact match.
+    lines = source.splitlines()
+    anchors = [re.sub(r"^\d+:\s*", "", line.strip()) for line in old.splitlines()]
+    anchor = max(anchors, key=len)
+    for i, line in enumerate(lines):
+        if anchor and anchor in line:
+            return _edit_context(lines, i)
+    nearby = get_close_matches(anchor, lines, n=1, cutoff=0.65)
+    if anchor and nearby:
+        return _edit_context(lines, lines.index(nearby[0]))
+    return "Use Grep to locate the code, then Read it."
+
+
 class RepoWorkspace:
     """Isolated per-episode Git repository workspace + read-only base_commit reference."""
 
@@ -478,7 +537,9 @@ class RepoWorkspace:
             _assert_standalone_git_dir(source_repo)
             shutil.copytree(source_repo, self.repo, symlinks=True)
         if sanitize:
-            self.base_commit = sanitize_git_history(self.repo, base_commit)
+            self.base_commit = sanitize_git_history(
+                self.repo, base_commit, hydra_image="facebookresearch_s_hydra-" in (image_tag or "")
+            )
         else:
             _assert_standalone_git_dir(self.repo)
             full = _git_checked(self.repo, ["rev-parse", "--verify", f"{base_commit}^{{commit}}"])
@@ -500,14 +561,29 @@ class RepoWorkspace:
         text = "\n".join(f"{number}: {line}" for number, line in enumerate(sliced, offset))
         return _bounded(text)
 
-    def write_file(self, path: str, content: str) -> None:
+    def _writable_path(self, path: str) -> Path:
         rel = project_path(path)
+        if path in HYDRA_GENERATED and "facebookresearch_s_hydra-" in (self.image_tag or ""):
+            raise ValueError("Generated Hydra parser modules are read-only.")
+        return rel
+
+    def write_file(self, path: str, content: str) -> None:
+        rel = self._writable_path(path)
         if not isinstance(content, str):
             raise ValueError("Write content must be text.")
         with self._lock:
             target = self.repo / rel
             if target.exists() and (target.is_dir() or target.is_symlink()):
                 raise ValueError(f"Cannot overwrite non-regular path: {path!r}")
+            if target.is_file() and (
+                target.stat().st_size > _MAX_OVERWRITE_BYTES
+                or len(target.read_bytes().splitlines()) > _MAX_OVERWRITE_LINES
+            ):
+                raise ValueError(
+                    f"Write cannot overwrite {path!r} (over {_MAX_OVERWRITE_LINES} lines "
+                    f"or {_MAX_OVERWRITE_BYTES} bytes). Read the relevant lines and use Edit "
+                    "with a short, unique old_string without Read's line numbers."
+                )
             target.parent.mkdir(parents=True, exist_ok=True)
             with tempfile.NamedTemporaryFile(
                 mode="w",
@@ -523,7 +599,7 @@ class RepoWorkspace:
     def edit_file(
         self, path: str, old_string: str, new_string: str, *, replace_all: bool = False
     ) -> None:
-        rel = project_path(path)
+        rel = self._writable_path(path)
         if not isinstance(old_string, str) or not old_string or not isinstance(new_string, str):
             raise ValueError("Edit needs a nonempty old_string and a text new_string.")
         if not isinstance(replace_all, bool):
@@ -535,10 +611,17 @@ class RepoWorkspace:
             source = target.read_text(encoding="utf-8")
             first = source.find(old_string)
             if first == -1:
-                raise ValueError(f"Edit found no matching text in {path!r}. Read the file first.")
-            if not replace_all and source.find(old_string, first + 1) != -1:
                 raise ValueError(
-                    "Edit found multiple matches. Include more context or set replace_all."
+                    f"Edit found no exact match in {path!r}. Copy a unique old_string with "
+                    f"exact indentation and no line numbers.\n{_edit_hint(source, old_string)}"
+                )
+            second = source.find(old_string, first + 1)
+            if not replace_all and second != -1:
+                a, b = (source.count("\n", 0, pos) + 1 for pos in (first, second))
+                raise ValueError(
+                    f"Edit found multiple matches in {path!r} (first two at lines {a} and {b}). "
+                    "Include unique surrounding text or use replace_all for every match.\n"
+                    + _edit_context(source.splitlines(), a - 1)
                 )
             updated = source.replace(old_string, new_string)
             with tempfile.NamedTemporaryFile(
@@ -610,6 +693,22 @@ class RepoWorkspace:
             lines.append(f"D {path}")
         return "\n".join(lines) if lines else "(no changes)"
 
+    def diff_preview(self, stat: str) -> str:
+        """Show a short excerpt of the actual public workspace changes."""
+        if not stat or stat == "(no changes)":
+            return "(no changes)"
+        with self._lock:
+            patch = _git_checked(
+                self.repo,
+                ["diff", "--no-ext-diff", "--no-textconv", "--unified=2", self.base_commit],
+            ).decode("utf-8", errors="replace")
+        # Untracked files are absent from git diff; include their observed contents.
+        if not patch:
+            added = next((line[2:] for line in stat.splitlines() if line.startswith("A ")), None)
+            if added:
+                patch = self.read_file(added, limit=15)
+        return f"{stat[:300]}\n{_bounded(patch, 1000)}".strip()
+
     def run_command(
         self,
         command: list[str],
@@ -617,6 +716,7 @@ class RepoWorkspace:
         on_base: bool = False,
         readonly_repo: bool = True,
         timeout: int = 60,
+        fresh_tmp: bool = False,
     ) -> CheckResult:
         """Run a candidate command inside Docker (or an explicitly injected test runner)."""
         target_repo = self.base_repo if on_base else self.repo
@@ -631,7 +731,7 @@ class RepoWorkspace:
         return run_in_docker(
             command,
             target_repo,
-            self.tmp_dir,
+            None if fresh_tmp else self.tmp_dir,
             image=self.image_tag,
             timeout=timeout,
             readonly_repo=readonly_repo,
@@ -837,6 +937,7 @@ def _has_existing_pass(workspace: RepoWorkspace, output: str, py: str, timeout: 
         [py, "-m", "pytest", "--collect-only", "-q", "--color=no", *changed],
         on_base=True,
         timeout=timeout,
+        fresh_tmp=True,
     )
     return collected.returncode == 0 and not passed.isdisjoint(collected.output.splitlines())
 
@@ -886,19 +987,18 @@ def run_tester_verification(
     """
     if not isinstance(repro_script, str) or not repro_script.strip():
         return TesterReport(
-            status=TesterStatus.REPRO_DID_NOT_FAIL_ON_BASE,
+            status=TesterStatus.NOT_RUN,
             summary="Tester did not provide a nonempty reproduction script.",
         )
 
     py = python_executable or ("python" if workspace.use_docker else sys.executable)
-    script_name = f"repro_{uuid.uuid4().hex[:8]}.py"
-    host_script = workspace.tmp_dir / script_name
-    host_script.write_text(repro_script, encoding="utf-8")
-    script_arg = f"/tmp/{script_name}" if workspace.use_docker else str(host_script)
-    repro_cmd = [py, "-B", script_arg]
+    # Pass the public script directly. Each Docker check gets its own writable /tmp.
+    repro_cmd = [py, "-B", "-c", repro_script]
 
     # Step 1: Fail-on-Base (read-only clean base_commit)
-    base_res = workspace.run_command(repro_cmd, on_base=True, readonly_repo=True, timeout=timeout)
+    base_res = workspace.run_command(
+        repro_cmd, on_base=True, readonly_repo=True, timeout=timeout, fresh_tmp=True
+    )
     if base_res.returncode == 124:
         return TesterReport(
             status=TesterStatus.TIMEOUT,
@@ -916,7 +1016,9 @@ def run_tester_verification(
         )
 
     # Step 2: Pass-on-Candidate (read-only candidate snapshot)
-    cand_res = workspace.run_command(repro_cmd, on_base=False, readonly_repo=True, timeout=timeout)
+    cand_res = workspace.run_command(
+        repro_cmd, on_base=False, readonly_repo=True, timeout=timeout, fresh_tmp=True
+    )
     if cand_res.returncode == 124:
         return TesterReport(
             status=TesterStatus.TIMEOUT,
@@ -953,7 +1055,9 @@ def run_tester_verification(
     else:
         reg_cmd = [py, "-m", "pytest", "-rA", "--color=no", "--tb=short"]
 
-    reg_res = workspace.run_command(reg_cmd, on_base=False, readonly_repo=True, timeout=timeout)
+    reg_res = workspace.run_command(
+        reg_cmd, on_base=False, readonly_repo=True, timeout=timeout, fresh_tmp=True
+    )
     if reg_res.returncode == 124:
         return TesterReport(
             status=TesterStatus.TIMEOUT,

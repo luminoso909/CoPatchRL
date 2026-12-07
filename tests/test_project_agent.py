@@ -7,9 +7,17 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
+import yaml
 
 from copatch_rl import cli, tools
-from copatch_rl.agent import EpisodeMemory, Journal, _worker_prompt, run_episode
+from copatch_rl.agent import (
+    EpisodeMemory,
+    Journal,
+    _run_sub_agent,
+    _worker_history,
+    _worker_prompt,
+    run_episode,
+)
 from copatch_rl.contracts import (
     Difficulty,
     ErrorCode,
@@ -22,6 +30,7 @@ from copatch_rl.contracts import (
     TesterStatus,
     TopologyErrorType,
 )
+from copatch_rl.dag import DAGNode
 from copatch_rl.execution.project import RepoWorkspace, run_local_command
 from copatch_rl.models.project import CompatibleAPI, DeepSeek, Reply, VLLMClient
 from copatch_rl.training.config import HarnessSettings
@@ -75,7 +84,7 @@ def _make_repo_and_task(root: Path) -> tuple[Path, TaskSpec]:
 
 
 class RoleScriptedModel:
-    """Thread-safe scripted model dispatching per-role response queues by prompt JSON 'role'."""
+    """Thread-safe scripted model dispatching per-role response queues by prompt role."""
 
     def __init__(self, scripts: dict[str, list[object]], *, name: str = "scripted-8b") -> None:
         self.name = name
@@ -86,7 +95,7 @@ class RoleScriptedModel:
         return 10
 
     def reply(self, system: str, user: str, max_tokens: int) -> Reply:
-        parsed = json.loads(user)
+        parsed = yaml.safe_load(user.split("\n## Steps\n", 1)[0])
         role = str(parsed.get("role", "main"))
         self.seen_prompts[role].append(user)
         answer = next(self.queues[role])
@@ -95,6 +104,140 @@ class RoleScriptedModel:
 
     def reply_many(self, prompts: list[tuple[str, str]], max_tokens: int) -> list[Reply]:
         return [self.reply(s, u, max_tokens) for s, u in prompts]
+
+
+def test_worker_history_keeps_source_for_edit_retry_and_logs_full_results(tmp_path: Path) -> None:
+    workspace = MagicMock(spec=RepoWorkspace)
+    workspace.diff_stat.return_value = ""
+    paths = [f"src/module_{i}.py" for i in range(250)]
+    source = "12: " + "x" * 1000 + '\n13:     return "exact_text"'
+    workspace.glob.return_value = paths
+    workspace.read_file.return_value = source
+    workspace.edit_file.side_effect = [ValueError("no match"), None]
+    edit = {"tool": "Edit", "path": "a.py", "old_string": "exact_text", "new_string": "new"}
+    calls = [
+        {"tool": "Glob", "pattern": "**/*.py"},
+        {"tool": "Read", "path": "a.py"},
+        edit,
+        edit,
+        {"tool": "finish", "report": "done"},
+    ]
+    model = RoleScriptedModel({"coder": calls})
+    journal = Journal(tmp_path)
+    _run_sub_agent(
+        node=DAGNode(Role.CODER),
+        turn=1,
+        issue_card={},
+        workspace=workspace,
+        sub_model=model,
+        journal=journal,
+        memory=EpisodeMemory(),
+        turn_reports={},
+        settings=HarnessSettings(),
+    )
+    prompts = model.seen_prompts["coder"]
+    first, search, _, retry, done = prompts
+    assert len({p.split("\n## Steps\n")[0] for p in prompts}) == 1
+    assert "\nstep=" not in first
+    assert retry.count("src/module_") < search.count("src/module_") < len(paths)
+    assert "path=a.py" in retry and '\n    return "exact_text"' in retry
+    assert "no match" in retry
+    assert "exact_text" not in done
+    events = [json.loads(line) for line in journal.path.read_text().splitlines()]
+    assert next(e["output"] for e in events if e["kind"] == "tool_call") == "\n".join(paths)
+    assert [e["prompt"] for e in events if e["kind"] == "model"] == prompts
+    assert journal.total_tokens_used == len(calls) * 15
+
+
+@pytest.mark.parametrize("finish", [False, True])
+def test_search_hands_off_real_locations(tmp_path: Path, finish: bool) -> None:
+    workspace = MagicMock(spec=RepoWorkspace)
+    workspace.diff_stat.return_value = ""
+    workspace.grep.return_value = "calc.py:12:def add(a, b):"
+    workspace.glob.return_value = []
+    settings = HarnessSettings()
+    calls = [{"tool": "Grep", "pattern": "add"}] * (settings.inner_step_limits.searcher - 1)
+    last = {"tool": "finish", "report": "Unsure"} if finish else {"tool": "Glob", "pattern": "*.py"}
+    model = RoleScriptedModel({"searcher": [*calls, last]})
+    result = _run_sub_agent(
+        node=DAGNode(Role.SEARCHER),
+        turn=1,
+        issue_card={},
+        workspace=workspace,
+        sub_model=model,
+        journal=Journal(tmp_path),
+        memory=EpisodeMemory(),
+        turn_reports={},
+        settings=settings,
+    )
+    assert result.report.count("calc.py:12:def add(a, b):") == 1
+    workspace.grep.assert_called_once()
+    retry = model.seen_prompts["searcher"][2]
+    assert "pattern=add" in retry and "Duplicate request blocked" in retry
+
+
+def test_duplicate_reads_reset_only_after_successful_edit(tmp_path: Path) -> None:
+    workspace = MagicMock(spec=RepoWorkspace)
+    workspace.diff_stat.return_value = ""
+    workspace.read_file.return_value = '1:     print("ok")'
+    workspace.edit_file.side_effect = [ValueError("no match"), None]
+    read = {"tool": "Read", "path": "a.py"}
+    edit = {"tool": "Edit", "path": "a.py", "old_string": "a", "new_string": "b"}
+    model = RoleScriptedModel({"coder": [read, edit, read, edit, read, {**read, "offset": 2}]})
+    journal = Journal(tmp_path)
+    _run_sub_agent(
+        node=DAGNode(Role.CODER),
+        turn=1,
+        issue_card={"problem_statement": 'first\r\nsecond "quoted"'},
+        workspace=workspace,
+        sub_model=model,
+        journal=journal,
+        memory=EpisodeMemory(),
+        turn_reports={},
+        settings=HarnessSettings(),
+    )
+    assert workspace.read_file.call_count == 2  # Final Read is rejected on the delivery step.
+    assert workspace.edit_file.call_count == 2
+    events = [json.loads(line) for line in journal.path.read_text().splitlines()]
+    assert [e["inner_step"] for e in events if e["kind"] == "duplicate_blocked"] == [3]
+    assert 'first\n    second "quoted"' in model.seen_prompts["coder"][0]
+
+
+def test_multiple_actions_execute_only_first_and_log_skipped(tmp_path: Path) -> None:
+    workspace = MagicMock(spec=RepoWorkspace)
+    workspace.diff_stat.return_value = ""
+    workspace.read_file.return_value = "1: value = 1"
+    read = '{"tool":"Read","path":"a.py"}'
+    write = '{"tool":"Write","path":"a.py","content":"unsafe guess"}'
+    model = RoleScriptedModel(
+        {"coder": [write + " trailing prose", read + "\n" + write, {"tool": "finish"}]}
+    )
+    journal = Journal(tmp_path)
+    _run_sub_agent(
+        node=DAGNode(Role.CODER),
+        turn=1,
+        issue_card={},
+        workspace=workspace,
+        sub_model=model,
+        journal=journal,
+        memory=EpisodeMemory(),
+        turn_reports={},
+        settings=HarnessSettings(),
+    )
+    workspace.read_file.assert_called_once()
+    workspace.write_file.assert_not_called()
+    events = [json.loads(line) for line in journal.path.read_text().splitlines()]
+    assert [e["count"] for e in events if e["kind"] == "extra_actions_skipped"] == [1]
+    assert sum(e["kind"] == "sub_error" for e in events) == 1
+
+
+def test_worker_history_preserves_bash_status_and_failure_tail() -> None:
+    output = "Bash exit 1.\n" + "x" * 2000 + "\nAssertionError"
+    history = [{"tool": "Bash", "output": output}]
+    shown = _worker_history(history)[0]["output"]
+    assert shown.startswith("Bash exit 1.") and shown.endswith("AssertionError")
+    assert len(shown) < len(output)
+    assert history[0]["output"] == output
 
 
 def test_worker_prompts_show_only_permitted_tools_with_executable_argument_names() -> None:
@@ -185,16 +328,17 @@ def test_b0_strong_rule_runs_turn1_regression_fail_then_turn2_parallel_early_sto
     assert set(ep.turns[1].roles) == {Role.SEARCHER, Role.REVIEWER, Role.CODER, Role.TESTER}
     assert ep.turns[1].tester_status == TesterStatus.REPRO_VERIFIED_PASS
     assert ep.turns[1].early_stopped
+    assert len(sub.seen_prompts["tester"]) == 1  # Second turn reruns the same public check.
 
     # Verify verified patch artifact matches fixed calc.py
     assert ep.patch is not None and ep.patch.apply_verified and not ep.patch.is_empty
     assert ep.patch.changed_files == ("calc.py",)
 
     # Verify Turn 2 inputs: reviewer received prev.coder + previous_view; searcher received Mem_S
-    rev_state = json.loads(sub.seen_prompts["reviewer"][0])
+    rev_state = yaml.safe_load(sub.seen_prompts["reviewer"][0].split("\n## Steps\n")[0])
     assert rev_state["cross_turn_refs"]["prev.coder"]["status"] == "ok"
     assert rev_state["previous_view"]["tester_status"] == TesterStatus.REGRESSION_FAILED.value
-    searcher_t2 = json.loads(sub.seen_prompts["searcher"][2])
+    searcher_t2 = yaml.safe_load(sub.seen_prompts["searcher"][2].split("\n## Steps\n")[0])
     assert any("Found calc.py" in entry for entry in searcher_t2["self_memory"])
 
     # Verify zero secret leakage into any prompt
@@ -341,7 +485,7 @@ def test_b1_full_serial_and_memory_not_invoked_vs_empty_report(tmp_path: Path) -
             return 10
 
         def reply(self, system: str, user: str, max_tokens: int) -> Reply:
-            role = json.loads(user)["role"]
+            role = yaml.safe_load(user.split("\n## Steps\n", 1)[0])["role"]
             order.append(role)
             if role == "coder":
                 ws.edit_file("calc.py", "return a - b", "return a + b")
@@ -405,6 +549,9 @@ def test_unified_token_budget_seals_candidate_and_tracks_prompt_plus_completion(
     )
     assert res.episode.ended_by == ErrorCode.BUDGET_EXHAUSTED
     assert res.episode.turns[0].tester_status == TesterStatus.NOT_RUN
+    partial = res.episode.turns[0]
+    assert partial.completed_roles is not None and len(partial.completed_roles) < partial.num_nodes
+    assert Role.TESTER not in partial.completed_roles
     assert res.episode.patch is not None and res.episode.patch.apply_verified
     assert len(res.episode.turns) == 1
     assert res.episode.prompt_tokens + res.episode.completion_tokens > 0
@@ -460,9 +607,16 @@ def test_vllm_deepseek_and_compatible_api_clients(monkeypatch: pytest.MonkeyPatc
         VLLMClient("http://remote-host.example/v1", "Qwen/Qwen3-8B-AWQ")
 
     ds = DeepSeek()
-    assert ds.reply("sys", "usr", 32) == Reply("ok", "reported-model", 12, 4)
+    cached = json.loads(body)
+    cached["usage"]["prompt_cache_hit_tokens"] = 8
+    https_conn.return_value.getresponse.return_value.read.return_value = json.dumps(cached).encode()
+    assert ds.reply("sys", "usr", 32) == Reply("ok", "reported-model", 12, 4, 8)
+    https_conn.return_value.getresponse.return_value.read.return_value = body
     ds_payload = json.loads(https_conn.return_value.request.call_args.kwargs["body"])
     assert ds_payload["thinking"] == {"type": "disabled"}
+    assert "response_format" not in ds_payload
+    worker = DeepSeek(json_output=True)
+    assert worker._payload("sys", "usr", 32)["response_format"] == {"type": "json_object"}
 
     api = CompatibleAPI.from_env()
     assert api.reply("sys", "usr", 32) == Reply("ok", "reported-model", 12, 4)

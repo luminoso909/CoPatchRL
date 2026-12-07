@@ -18,12 +18,16 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from copatch_rl.contracts import GraderResult, PatchArtifact, TaskSpec
-from copatch_rl.execution.project import CheckResult, _run_process
+from copatch_rl.execution.project import HYDRA_GENERATED, CheckResult, _run_process
 
 START_TEST_OUTPUT = ">>>>> Start Test Output"
 END_TEST_OUTPUT = ">>>>> End Test Output"
 STAGE_ERROR_PREFIX = "COPATCH_STAGE_ERROR="
 TEST_EXIT_CODE_PREFIX = "COPATCH_TEST_EXIT_CODE="
+_APPLY_CANDIDATE = (
+    "git apply --verbose /eval/candidate.patch || "
+    "{ echo 'COPATCH_STAGE_ERROR=CANDIDATE_APPLY_FAILED'; exit 10; }"
+)
 
 UPSTREAM_SWE_GYM_REV = "16dd480cce9b27bf111a362d280881c6def5d2a7"
 UPSTREAM_SWE_BENCH_REV = "02e7a74ffd0b707aab73d203fe87bdc7c76afc8e"
@@ -446,11 +450,25 @@ def _build_swe_gym_runner_script(
     fallback_test_ids: Sequence[str],
 ) -> str:
     err_reset = "{ echo 'COPATCH_STAGE_ERROR=BASE_RESET_FAILED'; exit 12; }"
-    err_cand = "{ echo 'COPATCH_STAGE_ERROR=CANDIDATE_APPLY_FAILED'; exit 10; }"
     err_test = "{ echo 'COPATCH_STAGE_ERROR=TEST_PATCH_APPLY_FAILED'; exit 11; }"
     extra_env, test_cmd = build_swe_gym_test_command(
         repo, version, test_patch, fallback_test_ids=fallback_test_ids
     )
+    clean_setup = []
+    clean = "git clean -fdx >/dev/null 2>&1 || true"
+    if repo.lower() == "facebookresearch/hydra":
+        # Keep only image-built ANTLR modules belonging to this exact base revision.
+        clean_setup = [
+            "clean_flags=(-fdx)",
+            f'if [[ "$(git rev-parse HEAD)" == {base_commit} ]]; then',
+            f"  for file in {' '.join(HYDRA_GENERATED)}; do",
+            '    [[ -f "$file" && ! -L "$file" ]] && git check-ignore -q -- "$file" &&',
+            '      head -1 "$file" | grep -q "^# Generated from .* by ANTLR " &&',
+            '      clean_flags+=(-e "/$file")',
+            "  done",
+            "fi",
+        ]
+        clean = 'git clean "${clean_flags[@]}" >/dev/null || ' + err_reset
 
     lines = [
         "#!/bin/bash",
@@ -462,9 +480,10 @@ def _build_swe_gym_runner_script(
         "cd /testbed || { echo 'COPATCH_STAGE_ERROR=MISSING_TESTBED'; exit 12; }",
         *extra_env,
         "git config --global --add safe.directory /testbed",
+        *clean_setup,
         f"git reset --hard {base_commit} || {err_reset}",
-        "git clean -fdx >/dev/null 2>&1 || true",
-        f"git apply --verbose /eval/candidate.patch || {err_cand}",
+        clean,
+        _APPLY_CANDIDATE,
     ]
     if test_patch.strip():
         lines.append(f"git apply --verbose /eval/test.patch || {err_test}")
@@ -483,7 +502,6 @@ def _build_swe_gym_runner_script(
 
 def _build_verified_wrapper_script(base_commit: str) -> str:
     err_reset = "{ echo 'COPATCH_STAGE_ERROR=BASE_RESET_FAILED'; exit 12; }"
-    err_cand = "{ echo 'COPATCH_STAGE_ERROR=CANDIDATE_APPLY_FAILED'; exit 10; }"
     return (
         "\n".join(
             [
@@ -493,7 +511,7 @@ def _build_verified_wrapper_script(base_commit: str) -> str:
                 "git config --global --add safe.directory /testbed",
                 f"git reset --hard {base_commit} || {err_reset}",
                 "git clean -fdx >/dev/null 2>&1 || true",
-                f"git apply --verbose /eval/candidate.patch || {err_cand}",
+                _APPLY_CANDIDATE,
                 "bash /eval/official_eval.sh",
                 "TEST_RC=$?",
                 f"echo '{TEST_EXIT_CODE_PREFIX}'\"$TEST_RC\"",
@@ -564,6 +582,43 @@ def _extract_test_exit_code(output: str) -> int | None:
     return None
 
 
+def _collection_error(result: CheckResult) -> str | None:
+    """Only diagnose explicit pytest collection failures in the bounded test output."""
+    if result.returncode != 2 or _extract_stage_error(result.output):
+        return None
+    section, marked = _extract_test_section(result.output)
+    if not marked or _extract_test_exit_code(result.output) not in (None, 2):
+        return None
+    if not re.search(r"ERROR collecting |errors? during collection", section):
+        return None
+    match = re.search(
+        r"(?m)^(?:E[ \t]+|ERROR .+ - )?"
+        r"(ImportError|ModuleNotFoundError|SyntaxError|IndentationError|NameError):",
+        section,
+    )
+    return match[1] if match else None
+
+
+def _baseline_ran_target(result: CheckResult, task: TaskSpec, parser: LogParserFn) -> bool:
+    section, marked = _extract_test_section(result.output)
+    rc = result.returncode
+    if not marked or rc not in (0, 1) or _extract_stage_error(result.output):
+        return False
+    if _extract_test_exit_code(result.output) not in (None, rc):
+        return False
+    if re.search(r"ERROR collecting |errors? during collection", section):
+        return False
+    # Captured Python logs can resemble pytest's ERROR summary (logger:file.py:line).
+    section = re.sub(r"(?m)^ERROR[ \t]+\S+:[^\s:]+\.py:\d+[ \t]+.*$", "", section)
+    statuses = parser(section)
+    if "ERROR" in statuses.values() or ("FAILED" in statuses.values()) != (rc == 1):
+        return False
+    return any(
+        statuses.get(_resolve_case(case, statuses) or "") in ("PASSED", "FAILED", "XFAIL", "XPASS")
+        for case in task.fail_to_pass
+    )
+
+
 def grade_patch_in_container(
     task: TaskSpec,
     patch: PatchArtifact,
@@ -577,7 +632,8 @@ def grade_patch_in_container(
     Enforces v3 fault isolation:
     - Unverified patch or identity mismatch -> DELIVERY_FAULT (never model 0 score).
     - Verified empty patch -> EMPTY_PATCH (model 0 code score without starting Docker).
-    - Missing markers, empty status map, collection/usage error (e.g. rc=4/5), or
+    - A candidate collection failure is a code zero only after a clean baseline runs a target.
+    - Missing markers, empty status map, unexplained collection/usage error (e.g. rc=4/5), or
       inconsistent exit status without failures -> INFRA_ERROR (never model 0 score).
     """
     if (
@@ -629,7 +685,7 @@ def grade_patch_in_container(
     version = extra.version if extra is not None else ""
 
     try:
-        resolve_log_parser(log_parser, repo=task.repo)
+        parser_fn = resolve_log_parser(log_parser, repo=task.repo)
     except ValueError as exc:
         return GraderResult(
             instance_id=task.instance_id,
@@ -669,6 +725,13 @@ def grade_patch_in_container(
         exec_fn = runner if runner is not None else run_grader_docker
         try:
             result = exec_fn(task.image_tag, eval_dir, timeout_s)
+            if error := _collection_error(result):
+                # A fresh container runs the identical test script without the candidate patch.
+                (eval_dir / "candidate.patch").unlink()
+                (eval_dir / "run_grade.sh").write_text(
+                    script.replace(_APPLY_CANDIDATE + "\n", "", 1), encoding="utf-8"
+                )
+                baseline = exec_fn(task.image_tag, eval_dir, timeout_s)
         except Exception as exc:
             return GraderResult(
                 instance_id=task.instance_id,
@@ -678,6 +741,21 @@ def grade_patch_in_container(
                 status="INFRA_ERROR",
                 error_detail=f"container grader exception: {exc}",
             )
+
+    if error:
+        attributed = _baseline_ran_target(baseline, task, parser_fn)
+        return GraderResult(
+            instance_id=task.instance_id,
+            base_commit=task.base_commit,
+            patch_sha256=patch.patch_sha256,
+            image_tag=task.image_tag,
+            status="CANDIDATE_ERROR" if attributed else "INFRA_ERROR",
+            no_regression_tests=not task.pass_to_pass,
+            error_detail=(
+                f"pytest collection {error} (exit={result.returncode}), "
+                f"clean baseline ran F2P target={attributed} (exit={baseline.returncode})"
+            ),
+        )
 
     stage_err = _extract_stage_error(result.output)
     if stage_err == "CANDIDATE_APPLY_FAILED":
@@ -713,7 +791,6 @@ def grade_patch_in_container(
             ),
         )
 
-    parser_fn = resolve_log_parser(log_parser, repo=task.repo)
     statuses = parser_fn(section)
 
     test_exit = _extract_test_exit_code(result.output)

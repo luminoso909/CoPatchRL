@@ -4,7 +4,7 @@
 
 ## 项目范围
 
-- Main 用 `Qwen3-1.7B` + LoRA（仅更新 Main LoRA，零工具，只输出 1 行诊断 + YAML 分层 DAG；GRPO 采样 `T=1.0`，评测/回放 `T=0`）。5 个 Sub-Agent（`searcher` / `planner` / `coder` / `reviewer` / `tester`）共享 1 份冻结的 `Qwen3-8B`（`vLLM + AWQ`, `T=0`，零梯度），持有 `Read/Write/Edit/Glob/Grep/Bash` 6 个基础工具，在双层 Harness 下最多运行 3 轮（真绿灯早停）。
+- Main 用 `Qwen3-1.7B` + LoRA（仅更新 Main LoRA，零工具，只输出 1 行诊断 + YAML 分层 DAG；GRPO 采样 `T=1.0`，评测/回放 `T=0`）。5 个 Sub-Agent（`searcher` / `planner` / `coder` / `reviewer` / `tester`）默认共用冻结的 DeepSeek API（`deepseek-flash`，关闭思考，`T=0`，零梯度，本地对照显式使用 `--sub vllm`），持有 `Read/Write/Edit/Glob/Grep/Bash` 6 个基础工具，在双层 Harness 下最多运行 3 轮（真绿灯早停）。
 - 数据集采用 `SWE-Gym`（Train 80 + SFT 无容器文本扩增 100 + Dev 20）与 `SWE-bench Verified`（Held-out 50，封存至 Stage 6 统一揭晓）。候选容器启动前必须清理残留 Git 历史，交付补丁须在 `base_commit` 干净副本真正 `git apply` 后逐文件核验哈希。
 - 实验对照为 `B0`（强手写规则流：T1 `S->C->T`，失败 T2/3 `[S,R]并行->C->T`）、`B1`（全员串行流）、`B2`（裸 1.7B 零样本动态 DAG）、`B3`（1.7B 仅 SFT，兼作冻结参考策略 $\pi_{\text{ref}}$）与 `B4`（从 `B3` 串行起训的多轮 GRPO，带拓扑级 KL 约束）；可选在 10 道 Hard 题做 `B0+API` vs `B4+API` 成对迁移对比。训练与保留集评测分开，实验记录注明题目、组别、起始权重和评分口径。
 

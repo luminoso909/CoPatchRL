@@ -106,6 +106,77 @@ def test_role_tool_permission_matrix_and_zero_tool_main(tmp_path: Path) -> None:
         tools.execute_tool(Role.CODER, ws, {"tool": "Write", "path": ".git/HEAD", "content": "x"})
 
 
+def test_write_limits_only_whole_file_overwrites(tmp_path: Path) -> None:
+    origin, sha, _ = _create_mini_repo(tmp_path)
+    ws = RepoWorkspace(tmp_path / "run", origin, sha)
+
+    def write(content: str) -> None:
+        tools.execute_tool(
+            Role.CODER, ws, {"tool": "Write", "path": "notes.txt", "content": content}
+        )
+
+    target = ws.repo / "notes.txt"
+    write("line\n" * 100)
+    write("x" * 8192)
+    write("first\n" + "line\n" * 100)
+    before = target.read_bytes()
+    with pytest.raises(ValueError, match="Read.*Edit"):
+        write("partial replacement")
+    assert target.read_bytes() == before
+    tools.execute_tool(
+        Role.CODER,
+        ws,
+        {"tool": "Edit", "path": "notes.txt", "old_string": "first", "new_string": "updated"},
+    )
+    assert target.read_text() == "updated\n" + "line\n" * 100
+
+    target.unlink()
+    write("文" * 3000)  # New files are allowed. An existing long line is measured in bytes.
+    with pytest.raises(ValueError, match="8192 bytes"):
+        write("partial replacement")
+    assert target.read_text() == "文" * 3000
+
+
+def test_edit_hints_preserve_exact_matching(tmp_path: Path) -> None:
+    origin, sha, _ = _create_mini_repo(tmp_path)
+    ws = RepoWorkspace(tmp_path / "run", origin, sha)
+    target = ws.repo / "calc.py"
+    before = target.read_bytes()
+
+    def edit(old: str) -> None:
+        tools.execute_tool(
+            Role.CODER,
+            ws,
+            {"tool": "Edit", "path": "calc.py", "old_string": old, "new_string": "fixed"},
+        )
+
+    with pytest.raises(ValueError, match="no exact match") as error:
+        edit("2:     return a - b  # bug")
+    assert "Source from line 1:\n```\ndef add" in str(error.value)
+    assert "\n    return a - b  # bug\n\ndef mul" in str(error.value)
+    with pytest.raises(ValueError, match="Grep.*Read"):
+        edit("unknown_function")
+    with pytest.raises(ValueError, match="lines 2 and 5.*unique") as error:
+        edit("return")
+    assert "\n    return a - b  # bug\n" in str(error.value)
+    assert target.read_bytes() == before
+    edit("return a - b  # bug")
+    assert target.read_bytes() == before.replace(b"return a - b  # bug", b"fixed")
+
+
+def test_edit_near_match_shows_eight_raw_lines_without_writing(tmp_path: Path) -> None:
+    origin, sha, _ = _create_mini_repo(tmp_path)
+    ws = RepoWorkspace(tmp_path / "run", origin, sha)
+    lines = [f'    label = "item {i}"' for i in range(16)]
+    lines[8] = '\treturn "quoted value"'
+    source = "\n".join(lines)
+    ws.write_file("sample.py", source)
+    with pytest.raises(ValueError, match="no exact match") as error:
+        ws.edit_file("sample.py", 'return "quoted values"', "wrong")
+    assert str(error.value).split("```")[1] == "\n" + "\n".join(lines[5:13]) + "\n"
+    assert (ws.repo / "sample.py").read_text() == source
+
+
 def test_sanitize_git_history_purges_future_commits_branches_tags_and_reflogs(
     tmp_path: Path,
 ) -> None:

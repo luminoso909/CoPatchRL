@@ -4,7 +4,7 @@
 
 面对真实的开源 Python 仓库缺陷与统一的 **32,768 Token** 共享预算，系统是该全员串行、重跑搜索与审查，还是直接把失败反馈交给编码者返修？CoPatch-RL 将每一轮团队协作形式化为**分层有向无环图（YAML DAG）**，以冻结强模型工人作为隔离执行环境，通过 **SFT → 多轮 GRPO**（同基座双 LoRA 零显存 KL、无截断精确 `old_logprobs`、数学单调防刷分奖励）在真实 `SWE-Gym` Docker 容器中端到端训练调度策略，并在全程封存的 **50 题跨仓库 `SWE-bench Verified` 子集** 上完成 300/300 局成对终考。
 
-> **[实验结项报告](docs/实验结项报告.md)** · **[系统总体方案 v3](docs/项目总体方案_v3.md)** · **[分机训练手册](docs/wave4_grpo_bridge.md)** · **[Dell / AutoDL 运行说明](docs/dell_remote_ops.md)**
+> **[实验结项报告（MD）](docs/实验结项报告.md)** · **[离线交互结题报告（HTML）](docs/实验结项报告.html)** · **[系统总体方案 v3](docs/项目总体方案_v3.md)** · **[分机训练手册](docs/wave4_grpo_bridge.md)** · **[Dell / AutoDL 运行说明](docs/dell_remote_ops.md)**
 
 ---
 
